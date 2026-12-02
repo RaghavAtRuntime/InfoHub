@@ -241,10 +241,14 @@ def to_table_frame(scoped: pd.DataFrame, run_id: str) -> pd.DataFrame:
 # --------------------------------------------------------------------------- load
 
 def load(con: duckdb.DuckDBPyConnection, frame: pd.DataFrame) -> int:
-    """Insert rows, ignoring ones already present. Returns number of new rows."""
+    """Insert rows, ignoring ones already present. Returns number of new rows.
+
+    Every execute() is followed by fetchall(): DuckDB 2.x refuses new work on a
+    connection while a previous result is still unread.
+    """
     if frame.empty:
         return 0
-    before = con.execute("SELECT count(*) FROM gdelt_events").fetchone()[0]
+    before = con.execute("SELECT count(*) FROM gdelt_events").fetchall()[0][0]
     cols = ", ".join(TABLE_COLUMNS)
     con.register("gdelt_batch", frame)
     try:
@@ -261,10 +265,10 @@ def load(con: duckdb.DuckDBPyConnection, frame: pd.DataFrame) -> int:
                 CAST(countries AS VARCHAR[]), importance, source_url, run_id
             FROM gdelt_batch
             """
-        )
+        ).fetchall()
     finally:
         con.unregister("gdelt_batch")
-    after = con.execute("SELECT count(*) FROM gdelt_events").fetchone()[0]
+    after = con.execute("SELECT count(*) FROM gdelt_events").fetchall()[0][0]
     return after - before
 
 
@@ -282,7 +286,7 @@ def ingest_files(
     con.execute(
         "INSERT INTO ingest_runs (run_id, source, target_date, started_at, status) VALUES (?, 'gdelt', ?, ?, 'running')",
         [run_id, target_date, _utcnow()],
-    )
+    ).fetchall()
     rows_read = rows_kept = files_ok = 0
     for path in paths:
         try:
@@ -301,7 +305,7 @@ def ingest_files(
         """UPDATE ingest_runs SET finished_at = ?, files_ok = ?, files_failed = ?,
                rows_read = ?, rows_kept = ?, status = ? WHERE run_id = ?""",
         [_utcnow(), files_ok, files_failed, rows_read, rows_kept, status, run_id],
-    )
+    ).fetchall()
     summary = dict(run_id=run_id, files_ok=files_ok, files_failed=files_failed,
                    rows_read=rows_read, rows_kept=rows_kept, status=status)
     log.info("GDELT ingest finished: %s", summary)
