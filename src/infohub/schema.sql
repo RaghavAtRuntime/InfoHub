@@ -125,3 +125,23 @@ ALTER TABLE events ADD COLUMN IF NOT EXISTS effective_sources INTEGER;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS rep_url VARCHAR;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS event_root_code VARCHAR;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS topic VARCHAR;
+
+-- ---------------------------------------------------------------- Phase 2
+
+-- Events from structured feeds (disasters, markets, central banks, tech).
+-- These are already "one row per real-world event", so they skip clustering.
+CREATE TABLE IF NOT EXISTS feed_events (
+    event_id    VARCHAR PRIMARY KEY,         -- fd-YYYYMMDD-<source>-<id>
+    source      VARCHAR NOT NULL,            -- usgs | gdacs | fred | cb | hn
+    event_date  DATE NOT NULL,
+    title       VARCHAR NOT NULL,
+    url         VARCHAR,
+    domain      VARCHAR NOT NULL,            -- disaster | finance | tech
+    topic       VARCHAR NOT NULL,
+    countries   VARCHAR[],
+    lat         DOUBLE,
+    lon         DOUBLE,
+    importance  DOUBLE NOT NULL,
+    details     VARCHAR,                     -- JSON with source-specific fields
+    fetched_at  TIMESTAMP DEFAULT current_timestamp
+);

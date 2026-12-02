@@ -11,7 +11,16 @@ const TYPES = [
   { name: "Violence", codes: ["18", "19", "20"], color: "#f7768e" },
 ];
 const OTHER = { name: "Other", color: "#8b949e" };
-const typeOf = (code) => TYPES.find((t) => t.codes.includes(code)) || OTHER;
+// Events from structured feeds are coloured by domain rather than CAMEO type.
+const DOMAINS = {
+  disaster: { name: "Natural disaster (USGS, GDACS)", color: "#bb9af7" },
+  finance: { name: "Markets & central banks (FRED, RSS)", color: "#9ece6a" },
+  tech: { name: "Tech (Hacker News)", color: "#2ac3de" },
+};
+const SOURCES = { usgs: "USGS earthquake feed", gdacs: "GDACS disaster alert", fred: "FRED market data",
+                  cb: "Central bank press release", hn: "Hacker News" };
+const sourceOf = (n) => n.id.startsWith("fd-") ? n.id.split("-")[2] : "gdelt";
+const typeOf = (n) => DOMAINS[n.domain] || TYPES.find((t) => t.codes.includes(n.code)) || OTHER;
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -81,7 +90,7 @@ function buildControls() {
   $("hide-isolated").onchange = (e) => { state.hideIsolated = e.target.checked; rebuild(); };
   $("search").oninput = (e) => { state.query = e.target.value.trim().toLowerCase(); renderer?.refresh(); };
   $("close").onclick = () => select(null);
-  $("legend").replaceChildren(...[...TYPES, OTHER].map((t) => {
+  $("legend").replaceChildren(...[...TYPES, OTHER, ...Object.values(DOMAINS)].map((t) => {
     const li = document.createElement("li");
     li.innerHTML = `<span class="dot" style="background:${t.color}"></span>${esc(t.name)}`;
     return li;
@@ -93,7 +102,7 @@ function toggle(set, v) { set.has(v) ? set.delete(v) : set.add(v); }
 function visibleNodes() {
   return data.nodes.filter((n) =>
     state.days.has(n.date) && n.rank <= state.topN && state.topics.has(n.topic || "other") &&
-    n.countries.some((c) => state.countries.has(c)));
+    (n.countries.length === 0 || n.countries.some((c) => state.countries.has(c))));   // global events always show
 }
 
 function rebuild() {
@@ -107,7 +116,7 @@ function rebuild() {
     graph.addNode(n.id, {
       label: n.title, search: (n.title + " " + (n.entities || []).join(" ") + " " + n.actors.join(" ")).toLowerCase(),
       x: Math.random() * 100, y: Math.random() * 100,
-      size: 3 + 14 * t * t, color: typeOf(n.code).color,
+      size: 3 + 14 * t * t, color: typeOf(n).color,
     });
   }
   for (const e of data.edges) {
@@ -176,7 +185,7 @@ function select(id) {
   renderer?.refresh();
   if (!id) { $("detail").hidden = true; return; }
   const n = byId.get(id);
-  const t = typeOf(n.code);
+  const t = typeOf(n);
   const links = data.edges
     .filter((e) => e.source === id || e.target === id)
     .map((e) => ({ other: byId.get(e.source === id ? e.target : e.source), e }))
@@ -187,13 +196,13 @@ function select(id) {
   $("detail-body").innerHTML = `
     <h3><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a></h3>
     <div><span class="dot" style="display:inline-block;background:${t.color}"></span>
-      <span class="muted small">${esc(data.cameo[n.code] || "Unclassified")} · ${esc(t.name)} · topic: ${esc(n.topic)}</span></div>
+      <span class="muted small">${esc(sourceOf(n) === "gdelt" ? (data.cameo[n.code] || "Unclassified") + " · " + t.name : SOURCES[sourceOf(n)] || n.domain)} · topic: ${esc(n.topic)}</span></div>
     <dl class="facts">
       <dt>Date</dt><dd>${esc(n.date)}</dd>
-      <dt>Countries</dt><dd>${n.countries.map((c) => esc(data.countries[c] || c)).join(", ")}</dd>
+      <dt>Countries</dt><dd>${n.countries.map((c) => esc(data.countries[c] || c)).join(", ") || "Global / outside scope"}</dd>
       <dt>Entities</dt><dd>${esc((n.entities || []).join(", ") || "—")}</dd>
       <dt>GDELT actors</dt><dd>${esc(n.actors.join(", ") || "—")}</dd>
-      <dt>Coverage</dt><dd>${n.sources} distinct ${n.sources === 1 ? "story" : "stories"}</dd>
+      ${sourceOf(n) === "gdelt" ? `<dt>Coverage</dt><dd>${n.sources} distinct ${n.sources === 1 ? "story" : "stories"}</dd>` : ""}
       <dt>Importance</dt><dd>${n.importance.toFixed(2)} (#${n.rank} that day)</dd>
     </dl>
     <h4>Connected events (${links.length})</h4>

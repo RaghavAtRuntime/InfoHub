@@ -72,19 +72,37 @@ def _cmd_export(args: argparse.Namespace) -> None:
 def _cmd_daily(args: argparse.Namespace) -> None:
     from infohub.export import export_graph
     from infohub.graph.build import build_day
+    from infohub.sources.feeds import ingest_feeds
 
     con = db.connect(args.db)
     try:
-        for day in _days(args):
+        days = _days(args)
+        for day in days:
             done = con.execute(
                 "SELECT count(*) FROM ingest_runs WHERE source='gdelt' AND target_date=? AND status='ok'",
                 [day]).fetchall()[0][0]
             if done and not args.force:
-                print(f"{day}: already ingested, skipping download")
+                print(f"{day}: GDELT already ingested, skipping download")
             else:
-                print(f"{day}: ingesting...", gdelt.ingest_date(con, day))
+                print(f"{day}: GDELT", gdelt.ingest_date(con, day))
+        # Feeds for each day and the day before: FRED often publishes a day late.
+        feed_days = [days[0] - timedelta(days=1)] + days
+        for day in feed_days:
+            print(f"{day}: feeds", ingest_feeds(con, day))
+        for day in feed_days:
             print(f"{day}: graph", build_day(con, day))
         print("export:", export_graph(con, Path(args.out)))
+    finally:
+        con.close()
+
+
+def _cmd_ingest_feeds(args: argparse.Namespace) -> None:
+    from infohub.sources.feeds import ingest_feeds
+
+    con = db.connect(args.db)
+    try:
+        for day in _days(args):
+            print(day, ingest_feeds(con, day, args.source))
     finally:
         con.close()
 
@@ -152,6 +170,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--out", default="site/data")
     p.add_argument("--days", type=int, default=14)
     p.set_defaults(func=_cmd_export)
+
+    p = sub.add_parser("ingest-feeds", help="fetch disaster/market/central-bank/tech feeds")
+    p.add_argument("--date", type=date.fromisoformat)
+    p.add_argument("--days", type=int, default=1)
+    p.add_argument("--source", nargs="+", choices=["usgs", "gdacs", "fred", "cb", "hn"])
+    p.set_defaults(func=_cmd_ingest_feeds)
 
     p = sub.add_parser("daily", help="ingest + build graph + export, for one or more days")
     p.add_argument("--date", type=date.fromisoformat, help="last UTC day (default: yesterday)")

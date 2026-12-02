@@ -14,6 +14,8 @@ _RAW = {
     # most keyword hits wins; ties go to the earlier topic
     "conflict": """war missile drone strike airstrike troop army military ceasefire invasion shelling
                    frontline navy warship nato bomb attack killed hostage militant rebel offensive""",
+    "disaster": """earthquake quake flood flooding storm hurricane typhoon cyclone wildfire volcano
+                    eruption tsunami landslide drought blizzard tornado heatwave mudslide""",
     "economy": """tariff trade economy inflation rate bank market stock bond gdp budget tax deficit oil
                   gas price export import sanction investment currency recession jobs unemployment""",
     "tech": """ai chip semiconductor nvidia tech software cyber cyberattack hack data satellite
