@@ -166,9 +166,10 @@ def parse_gdacs(data: dict, day: date) -> list[dict]:
 
 
 def fetch_gdacs(day: date) -> list[dict]:
-    data = _get(GDACS_URL, fromdate=day.isoformat(), todate=day.isoformat(),
-                alertlevel="Orange;Red").json()
-    return parse_gdacs(data, day)
+    r = _get(GDACS_URL, fromdate=day.isoformat(), todate=day.isoformat(), alertlevel="Orange;Red")
+    if not r.text.strip():          # GDACS answers an empty body (not an empty list) when nothing matched
+        return []
+    return parse_gdacs(r.json(), day)
 
 
 # ------------------------------------------------------------------ FRED market moves
