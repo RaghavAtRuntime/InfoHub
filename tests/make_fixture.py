@@ -24,6 +24,15 @@ ROWS = [
 ]
 
 
+SLUGS = {
+    1001: "us-china-trade-talks-reach-tariff-truce", 1002: "russian-forces-shell-kharkiv-overnight",
+    1003: "canada-finance-minister-comments-on-budget", 1004: "brazil-argentina-sign-trade-pact",
+    1005: "uk-france-agree-channel-migration-plan", 1006: "mumbai-startup-raises-funding-round",
+    1007: "berlin-protest-over-energy-prices-turns-violent", 1008: "japan-us-defence-cooperation-pact-signed",
+    1009: "italy-government-statement-on-budget-rules",
+}
+
+
 def row_to_line(r) -> str:
     (gid, a1c, a1n, a1cc, a2c, a2n, a2cc, root, ev, quad, gold,
      ment, src, art, tone, geo, fips, lat, lon) = r
@@ -38,7 +47,7 @@ def row_to_line(r) -> str:
         "NumArticles": art, "AvgTone": tone,
         "ActionGeo_Type": "4" if geo else "", "ActionGeo_FullName": geo, "ActionGeo_CountryCode": fips,
         "ActionGeo_Lat": lat, "ActionGeo_Long": lon,
-        "DATEADDED": "20261201143000", "SOURCEURL": f"https://example.com/news/{gid}",
+        "DATEADDED": "20261201143000", "SOURCEURL": f"https://example.com/world/{gid}-{SLUGS[gid]}",
     })
     return "\t".join(str(v[c]) for c in GDELT_COLUMNS)
 

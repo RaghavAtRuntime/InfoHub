@@ -95,6 +95,7 @@ def test_merge_similar_by_title():
     nodes.loc[0, "title"] = "Five killed in Russian aerial attack on Ukraine"
     nodes.loc[1, "title"] = "Five killed and 20 injured in Russian aerial attack on Ukraine"
     nodes.loc[1, "countries"] = list(nodes.loc[0, "countries"])
+    nodes.loc[1, "rep_url"] = nodes.loc[0, "rep_url"].replace("uk-ambassadors", "five-killed")
     merged = merge_similar(nodes)
     assert len(merged) == len(nodes) - 1
     top = merged.iloc[0]
@@ -162,4 +163,6 @@ def test_entities_spacy_if_installed():
     if not entities.using_spacy():
         pytest.skip("spaCy model not installed")
     out = entities.extract(["Nvidia's Jensen Huang questioned by Congress over Taiwan chip exports"])[0]
-    assert "per:huang" in out and "org:nvidia" in out
+    # spaCy's labels vary (it may tag Nvidia as a place); links only compare names
+    names = {k.split(":", 1)[1] for k in out}
+    assert {"huang", "nvidia", "taiwan"} <= names
