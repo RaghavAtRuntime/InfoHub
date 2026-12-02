@@ -128,6 +128,7 @@ function rebuild() {
     labelColor: { color: "#c9d1d9" }, labelSize: 12, labelRenderedSizeThreshold: 9,
     labelFont: "ui-sans-serif, system-ui, sans-serif", defaultEdgeColor: "#3a4452",
     nodeReducer, edgeReducer, zIndex: true,
+    allowInvalidContainer: true,   // the container can be 0px wide while the page is still laying out
   });
   renderer.on("clickNode", ({ node }) => select(node));
   renderer.on("clickStage", () => select(null));
@@ -136,6 +137,9 @@ function rebuild() {
   if (state.selected && !graph.hasNode(state.selected)) select(null);
   $("status").textContent = graph.order ? "" : "No events match these filters.";
 }
+
+// Keep the canvas in step with its container (initial layout, side panel opening, window resizes).
+new ResizeObserver(() => { renderer?.resize(); renderer?.refresh(); }).observe($("graph"));
 
 function focusSet() {
   const f = state.hovered || state.selected;
