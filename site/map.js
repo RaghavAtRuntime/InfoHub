@@ -104,6 +104,12 @@ export class EventMap {
         geometry: { type: "LineString", coordinates: [this.coords.get(l.source), this.coords.get(l.target)] } }));
     this.map.getSource("links").setData({ type: "FeatureCollection", features: lines });
     this.map.resize();
+    if (!this.fitted && pts.length) {        // first time: frame everything that's shown
+      this.fitted = true;
+      const lons = pts.map((p) => p[0]), lats = pts.map((p) => p[1]);
+      this.map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
+        { padding: 40, maxZoom: 4, duration: 0 });
+    }
     return { located: located.length, total: nodes.length };
   }
 

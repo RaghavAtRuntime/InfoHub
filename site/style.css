@@ -9,6 +9,7 @@ body { display: grid; grid-template: "head head" auto "filters timeline" auto "f
 @media (max-width: 760px) { body { grid-template-columns: 200px minmax(0, 1fr); } #timeline label { display: none; } }
 header { grid-area: head; display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); min-width: 0; }
 h1 { white-space: nowrap; }
+header h1, .switch { flex: none; }
 #meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
 h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
