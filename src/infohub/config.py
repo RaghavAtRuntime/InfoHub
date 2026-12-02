@@ -44,3 +44,16 @@ CACHE_DIR = DATA_DIR / "cache"
 # GDELT raw records with fewer sources than this are dropped at ingest time.
 # Kept deliberately low in Phase 0 so we can study the distribution before tuning.
 GDELT_MIN_SOURCES = int(os.environ.get("INFOHUB_GDELT_MIN_SOURCES", "2"))
+
+# A record whose event date is more than this many days before GDELT added it
+# is old news resurfacing (anniversaries, retrospectives) and is dropped.
+GDELT_MAX_STALE_DAYS = int(os.environ.get("INFOHUB_GDELT_MAX_STALE_DAYS", "3"))
+
+# ---- Graph building (Phase 1)
+NODES_PER_DAY = int(os.environ.get("INFOHUB_NODES_PER_DAY", "150"))
+EDGE_WINDOW_DAYS = 2          # events up to this many days apart can be linked
+EDGE_MIN_CONFIDENCE = 0.25
+EDGES_PER_NODE = 5            # keep only each node's strongest links
+CLUSTER_SIMILARITY = 0.45     # TF-IDF cosine needed to merge two articles into one event
+EXPORT_DAYS = 14
+FETCH_TITLES = os.environ.get("INFOHUB_FETCH_TITLES", "1") == "1"

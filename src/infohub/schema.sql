@@ -98,3 +98,30 @@ CREATE TABLE IF NOT EXISTS llm_edge_cache (
     response_json VARCHAR NOT NULL,
     created_at    TIMESTAMP DEFAULT current_timestamp
 );
+
+-- ---------------------------------------------------------------- Phase 1
+
+-- Mentions of in-scope events (one row per article that mentions the event).
+-- Used to count *distinct stories* rather than syndicated copies.
+CREATE TABLE IF NOT EXISTS gdelt_mentions (
+    global_event_id   BIGINT NOT NULL,
+    mention_time      TIMESTAMP,
+    source_name       VARCHAR,
+    url               VARCHAR NOT NULL,
+    story_key         VARCHAR,               -- normalised article slug (same across syndicated copies)
+    confidence        INTEGER,
+    PRIMARY KEY (global_event_id, url)
+);
+
+-- Page titles fetched for representative URLs (metadata only).
+CREATE TABLE IF NOT EXISTS title_cache (
+    url         VARCHAR PRIMARY KEY,
+    title       VARCHAR,
+    fetched_at  TIMESTAMP DEFAULT current_timestamp
+);
+
+ALTER TABLE events ADD COLUMN IF NOT EXISTS actors VARCHAR[];
+ALTER TABLE events ADD COLUMN IF NOT EXISTS effective_sources INTEGER;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS rep_url VARCHAR;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS event_root_code VARCHAR;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS topic VARCHAR;

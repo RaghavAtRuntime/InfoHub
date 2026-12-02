@@ -3,13 +3,16 @@
     infohub init-db
     infohub ingest-gdelt [--date YYYY-MM-DD] [--file PATH ...]
     infohub stats [--date YYYY-MM-DD] [--top N]
+    infohub build-graph [--date YYYY-MM-DD]
+    infohub export [--out site/data] [--days 14]
+    infohub daily [--date YYYY-MM-DD] [--days N] [--out site/data]   # ingest + build + export
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from infohub import db
@@ -37,6 +40,53 @@ def _cmd_ingest_gdelt(args: argparse.Namespace) -> None:
         f"[{summary['status']}] files ok={summary['files_ok']} failed={summary['files_failed']} "
         f"rows read={summary['rows_read']:,} kept={summary['rows_kept']:,}"
     )
+
+
+def _days(args: argparse.Namespace) -> list[date]:
+    end = args.date or gdelt.yesterday_utc()
+    n = getattr(args, "days", 1) or 1
+    return [end - timedelta(days=i) for i in reversed(range(n))]
+
+
+def _cmd_build_graph(args: argparse.Namespace) -> None:
+    from infohub.graph.build import build_day
+
+    con = db.connect(args.db)
+    try:
+        for day in _days(args):
+            print(build_day(con, day))
+    finally:
+        con.close()
+
+
+def _cmd_export(args: argparse.Namespace) -> None:
+    from infohub.export import export_graph
+
+    con = db.connect(args.db)
+    try:
+        print(export_graph(con, Path(args.out), args.days))
+    finally:
+        con.close()
+
+
+def _cmd_daily(args: argparse.Namespace) -> None:
+    from infohub.export import export_graph
+    from infohub.graph.build import build_day
+
+    con = db.connect(args.db)
+    try:
+        for day in _days(args):
+            done = con.execute(
+                "SELECT count(*) FROM ingest_runs WHERE source='gdelt' AND target_date=? AND status='ok'",
+                [day]).fetchall()[0][0]
+            if done and not args.force:
+                print(f"{day}: already ingested, skipping download")
+            else:
+                print(f"{day}: ingesting...", gdelt.ingest_date(con, day))
+            print(f"{day}: graph", build_day(con, day))
+        print("export:", export_graph(con, Path(args.out)))
+    finally:
+        con.close()
 
 
 def _cmd_stats(args: argparse.Namespace) -> None:
@@ -92,6 +142,23 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--date", type=date.fromisoformat)
     p.add_argument("--top", type=int, default=15)
     p.set_defaults(func=_cmd_stats)
+
+    p = sub.add_parser("build-graph", help="cluster records into event nodes and link them")
+    p.add_argument("--date", type=date.fromisoformat, help="UTC day (default: yesterday)")
+    p.add_argument("--days", type=int, default=1, help="number of days ending at --date")
+    p.set_defaults(func=_cmd_build_graph)
+
+    p = sub.add_parser("export", help="write the recent graph as JSON for the site")
+    p.add_argument("--out", default="site/data")
+    p.add_argument("--days", type=int, default=14)
+    p.set_defaults(func=_cmd_export)
+
+    p = sub.add_parser("daily", help="ingest + build graph + export, for one or more days")
+    p.add_argument("--date", type=date.fromisoformat, help="last UTC day (default: yesterday)")
+    p.add_argument("--days", type=int, default=1, help="backfill this many days ending at --date")
+    p.add_argument("--out", default="site/data")
+    p.add_argument("--force", action="store_true", help="re-download days already ingested")
+    p.set_defaults(func=_cmd_daily)
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
