@@ -26,6 +26,9 @@ _SCOPE_NAMES = {c.name.lower() for c in COUNTRIES} | {
     "russia", "russian", "russians", "china", "chinese", "india", "indian", "united states",
     "the united states", "the us", "the uk", "beijing", "moscow", "washington", "london", "ottawa",
     "paris", "berlin", "rome", "tokyo", "new delhi", "delhi", "kremlin", "the white house",
+    # too generic to link two events on their own
+    "white house", "ai", "government", "parliament", "police", "democratic", "democrats",
+    "republican", "republicans", "gop", "state", "federal", "national", "city", "council",
 }
 _LABEL_PREFIX = {"PERSON": "per", "ORG": "org", "GPE": "gpe", "NORP": "gpe", "LOC": "gpe",
                  "FAC": "fac", "EVENT": "evt", "PRODUCT": "prd", "LAW": "law"}
