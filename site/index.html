@@ -9,14 +9,29 @@
 <body>
   <header>
     <h1>Information Hub</h1>
+    <div class="switch" role="tablist" aria-label="View">
+      <button class="on" data-view="graph" role="tab">Graph</button>
+      <button data-view="map" role="tab">Map</button>
+    </div>
     <span id="meta" class="muted"></span>
   </header>
 
+  <div id="timeline">
+    <button id="tl-play" class="play" title="Play through the days">▶</button>
+    <label class="muted small">Show
+      <select id="tl-window">
+        <option value="1">1 day</option><option value="2">2 days</option>
+        <option value="3">3 days</option><option value="7">7 days</option><option value="14">14 days</option>
+      </select>
+    </label>
+    <div class="tl-track">
+      <div id="tl-bars"></div>
+      <input id="tl-slider" type="range" min="0" max="0" step="1" aria-label="Last day shown">
+    </div>
+    <span id="tl-label"></span>
+  </div>
+
   <aside id="filters">
-    <section>
-      <h2>Days</h2>
-      <div id="days" class="chips"></div>
-    </section>
     <section>
       <h2>Countries</h2>
       <div id="countries" class="chips"></div>
@@ -27,7 +42,7 @@
       <div id="topics" class="chips"></div>
     </section>
     <section>
-      <h2>Top events per day <output id="topn-out"></output></h2>
+      <h2>Top news events per day <output id="topn-out"></output></h2>
       <input id="topn" type="range" min="10" max="150" step="10" value="60">
     </section>
     <section>
@@ -41,10 +56,14 @@
       <h2>Colour</h2>
       <ul id="legend"></ul>
     </section>
-    <p class="muted small">Node size = importance (distinct stories covering it). Grey lines = related events (shared actors, similar coverage, within 2 days). Purple lines = the same story continuing on another day. Data: GDELT, USGS, GDACS, FRED, central bank RSS feeds, Hacker News.</p>
+    <p class="muted small">Node size = importance (distinct stories covering it). Disaster, market and tech events always show; the slider only thins out news. Grey lines = related events (shared actors, similar coverage, within 2 days). Purple lines = the same story continuing on another day. Data: GDELT, USGS, GDACS, FRED, central bank RSS feeds, Hacker News.</p>
   </aside>
 
   <main id="graph"></main>
+  <div id="map-wrap" hidden>
+    <div id="map"></div>
+    <div id="map-note" class="map-note"></div>
+  </div>
 
   <aside id="detail" hidden>
     <button id="close" class="link" aria-label="Close">✕</button>
