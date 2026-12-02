@@ -174,8 +174,7 @@ function edgeReducer(id, attrs) {
 function select(id) {
   state.selected = id;
   renderer?.refresh();
-  const relayout = () => requestAnimationFrame(() => { renderer?.resize(); renderer?.refresh(); });
-  if (!id) { $("detail").hidden = true; relayout(); return; }
+  if (!id) { $("detail").hidden = true; return; }
   const n = byId.get(id);
   const t = typeOf(n.code);
   const links = data.edges
@@ -214,7 +213,6 @@ function select(id) {
     };
   });
   $("detail").hidden = false;
-  relayout();
 }
 
 function rebuildDays() {

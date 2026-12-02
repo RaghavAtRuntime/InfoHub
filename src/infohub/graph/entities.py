@@ -29,6 +29,7 @@ _SCOPE_NAMES = {c.name.lower() for c in COUNTRIES} | {
     # too generic to link two events on their own
     "white house", "ai", "government", "parliament", "police", "democratic", "democrats",
     "republican", "republicans", "gop", "state", "federal", "national", "city", "council",
+    "congress", "senate", "house", "commons", "lords", "cabinet", "ministry", "court",
 }
 _LABEL_PREFIX = {"PERSON": "per", "ORG": "org", "GPE": "gpe", "NORP": "gpe", "LOC": "gpe",
                  "FAC": "fac", "EVENT": "evt", "PRODUCT": "prd", "LAW": "law"}
