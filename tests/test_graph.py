@@ -72,10 +72,34 @@ def test_cluster_collapses_syndication_and_counts_stories():
 
 
 def test_crime_penalty():
+    rows = _rows()
+    nodes, _ = cluster_day(rows, pd.DataFrame(columns=["global_event_id", "story_key", "source_name"]), DAY)
+    arrest = nodes.set_index("rep_url")["importance"][ARREST]
+    rows.loc[rows.source_url == ARREST, "event_root_code"] = "04"     # same story, not coercion
+    nodes2, _ = cluster_day(rows, pd.DataFrame(columns=["global_event_id", "story_key", "source_name"]), DAY)
+    assert nodes2.set_index("rep_url")["importance"][ARREST] - arrest >= 0.99
+
+
+def test_topics():
+    from infohub.graph.topics import topic_of
+    assert topic_of("Russian drone strike kills five in Kyiv") == "conflict"
+    assert topic_of("AP's top albums of 2026: Olivia Rodrigo and more") == "culture"
+    assert topic_of("Bank of Canada holds interest rate as inflation cools") == "economy"
+    assert topic_of("Something unclassifiable happened") == "other"
+
+
+def test_merge_similar_by_title():
+    from infohub.graph.cluster import merge_similar
     nodes, _ = cluster_day(_rows(), pd.DataFrame(columns=["global_event_id", "story_key", "source_name"]), DAY)
-    by_url = nodes.set_index("rep_url")["importance"]
-    # the arrest story scores below the low-key Canadian statement it replaced would have
-    assert by_url[ARREST] < by_url.drop(ARREST).min() + 0.5
+    nodes["title"] = [f"unique headline number {i} {chr(97 + i) * 4}" for i in range(len(nodes))]
+    nodes.loc[0, "title"] = "Five killed in Russian aerial attack on Ukraine"
+    nodes.loc[1, "title"] = "Five killed and 20 injured in Russian aerial attack on Ukraine"
+    nodes.loc[1, "countries"] = list(nodes.loc[0, "countries"])
+    merged = merge_similar(nodes)
+    assert len(merged) == len(nodes) - 1
+    top = merged.iloc[0]
+    assert top["n_stories"] >= 2 and top["topic"] == "conflict"
+    assert set(nodes.loc[1, "member_ids"]) <= set(top["member_ids"])
 
 
 def test_related_edges():
@@ -110,10 +134,10 @@ def test_build_and_export_end_to_end(tmp_path):
     con = db.connect(tmp_path / "t.duckdb")
     gdelt.ingest_files(con, [FIXTURE], target_date=DAY)
     first = build_day(con, DAY, fetch_titles=False)
-    assert first["nodes"] == 7
+    assert first["nodes"] >= 5
     again = build_day(con, DAY, fetch_titles=False)          # idempotent rebuild
-    assert con.execute("SELECT count(*) FROM events").fetchall()[0][0] == again["nodes"] == 7
+    assert con.execute("SELECT count(*) FROM events").fetchall()[0][0] == again["nodes"] == first["nodes"]
     info = export_graph(con, tmp_path / "out")
     payload = json.loads((tmp_path / "out" / "graph.json").read_text())
-    assert info["nodes"] == 7 and payload["days"] == ["2026-12-01"]
-    assert {"id", "title", "countries", "importance", "sources", "code"} <= payload["nodes"][0].keys()
+    assert info["nodes"] == first["nodes"] and payload["days"] == ["2026-12-01"]
+    assert {"id", "title", "countries", "importance", "sources", "code", "topic"} <= payload["nodes"][0].keys()

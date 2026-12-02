@@ -16,7 +16,7 @@ const typeOf = (code) => TYPES.find((t) => t.codes.includes(code)) || OTHER;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const state = { days: new Set(), countries: new Set(), topN: 60, hideIsolated: false, query: "", selected: null, hovered: null };
+const state = { days: new Set(), countries: new Set(), topics: new Set(), topN: 60, hideIsolated: false, query: "", selected: null, hovered: null };
 let data, renderer, graph, byId;
 
 async function main() {
@@ -42,6 +42,7 @@ async function main() {
   const days = data.days;
   days.slice(-2).forEach((d) => state.days.add(d));
   Object.keys(data.countries).forEach((c) => state.countries.add(c));
+  (data.topics || []).forEach((t) => state.topics.add(t));
   buildControls();
   rebuild();
   $("status").textContent = "";
@@ -66,6 +67,10 @@ function buildControls() {
       chip(iso, state.countries.has(iso), () => { toggle(state.countries, iso); rebuild(); }, name)));
   };
   renderCountries();
+  const counts = {};
+  data.nodes.forEach((n) => { counts[n.topic] = (counts[n.topic] || 0) + 1; });
+  $("topics").replaceChildren(...(data.topics || []).filter((t) => counts[t]).map((t) =>
+    chip(`${t} ${counts[t]}`, state.topics.has(t), () => { toggle(state.topics, t); rebuild(); })));
   $("all-countries").onclick = () => { Object.keys(data.countries).forEach((c) => state.countries.add(c)); renderCountries(); rebuild(); };
   $("no-countries").onclick = () => { state.countries.clear(); renderCountries(); rebuild(); };
 
@@ -87,7 +92,8 @@ function toggle(set, v) { set.has(v) ? set.delete(v) : set.add(v); }
 
 function visibleNodes() {
   return data.nodes.filter((n) =>
-    state.days.has(n.date) && n.rank <= state.topN && n.countries.some((c) => state.countries.has(c)));
+    state.days.has(n.date) && n.rank <= state.topN && state.topics.has(n.topic || "other") &&
+    n.countries.some((c) => state.countries.has(c)));
 }
 
 function rebuild() {
@@ -105,7 +111,8 @@ function rebuild() {
   }
   for (const e of data.edges) {
     if (ids.has(e.source) && ids.has(e.target) && !graph.hasEdge(e.source, e.target)) {
-      graph.addEdge(e.source, e.target, { size: 0.5 + 2.5 * e.confidence, color: "#3a4452", confidence: e.confidence });
+      const base = e.type === "continues" ? "#9d7cd8" : "#3a4452";
+      graph.addEdge(e.source, e.target, { size: 0.5 + 2.5 * e.confidence, color: base, confidence: e.confidence });
     }
   }
   if (state.hideIsolated) graph.forEachNode((id) => { if (graph.degree(id) === 0) graph.dropNode(id); });
@@ -176,7 +183,7 @@ function select(id) {
   $("detail-body").innerHTML = `
     <h3><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a></h3>
     <div><span class="dot" style="display:inline-block;background:${t.color}"></span>
-      <span class="muted small">${esc(data.cameo[n.code] || "Unclassified")} · ${esc(t.name)}</span></div>
+      <span class="muted small">${esc(data.cameo[n.code] || "Unclassified")} · ${esc(t.name)} · topic: ${esc(n.topic)}</span></div>
     <dl class="facts">
       <dt>Date</dt><dd>${esc(n.date)}</dd>
       <dt>Countries</dt><dd>${n.countries.map((c) => esc(data.countries[c] || c)).join(", ")}</dd>
@@ -187,7 +194,7 @@ function select(id) {
     <h4>Connected events (${links.length})</h4>
     <ol>${links.map(({ other, e }) => `
       <li><button class="link" data-id="${esc(other.id)}">${esc(other.title)}</button>
-        <div class="why">${esc(other.date)} · ${Math.round(e.confidence * 100)}% · ${esc(e.reason || "")}
+        <div class="why">${esc(other.date)} · ${e.type === "continues" ? "continues · " : ""}${Math.round(e.confidence * 100)}% · ${esc(e.reason || "")}
         ${graph.hasNode(other.id) ? "" : " · <em>hidden by filters</em>"}</div></li>`).join("") || '<li class="muted small">None yet</li>'}
     </ol>
     <h4>Sources</h4>

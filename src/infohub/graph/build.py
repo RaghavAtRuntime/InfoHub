@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING
 import pandas as pd
 
 from infohub.config import EDGE_WINDOW_DAYS, FETCH_TITLES, NODES_PER_DAY
-from infohub.graph.cluster import cluster_day
+from infohub.graph.cluster import cluster_day, merge_similar
+from infohub.text import words
 from infohub.graph.edges import related_edges
 
 if TYPE_CHECKING:
@@ -19,7 +20,7 @@ log = logging.getLogger(__name__)
 
 EVENT_COLS = ["event_id", "event_date", "title", "summary", "domain", "countries", "entity_ids",
               "importance", "num_sources", "source_urls", "lat", "lon", "actors",
-              "effective_sources", "rep_url", "event_root_code"]
+              "effective_sources", "rep_url", "event_root_code", "topic"]
 
 
 def _insert(con: duckdb.DuckDBPyConnection, table: str, frame: pd.DataFrame, cols: list[str]) -> None:
@@ -47,15 +48,18 @@ def build_day(con: duckdb.DuckDBPyConnection, day: date, nodes_per_day: int = NO
         return {"day": str(day), "records": 0, "clusters": 0, "nodes": 0, "edges": 0}
 
     clusters = len(nodes)
-    nodes = nodes.head(nodes_per_day).copy()
-    members = members[members["event_id"].isin(nodes["event_id"])]
-
+    # Over-select, fetch titles, merge near-duplicates by title, re-score, then cut.
+    nodes = nodes.head(int(nodes_per_day * 1.7)).copy()
     titles_found = 0
     if fetch_titles:
         from infohub.graph.titles import fetch_titles as _fetch
         titles = _fetch(con, nodes["rep_url"].tolist())
+        titles = {u: t for u, t in titles.items() if len(words(t)) >= 3}   # skip junk like "News"
         nodes["title"] = [titles.get(u, t) for u, t in zip(nodes["rep_url"], nodes["title"])]
         titles_found = sum(u in titles for u in nodes["rep_url"])
+    nodes = merge_similar(nodes).head(nodes_per_day)
+    members = pd.DataFrame([{"event_id": eid, "source": "gdelt", "source_row_id": str(m)}
+                            for eid, ms in zip(nodes["event_id"], nodes["member_ids"]) for m in ms])
     nodes["summary"] = None
 
     # replace this day's nodes (and every edge touching them)
@@ -76,6 +80,7 @@ def build_day(con: duckdb.DuckDBPyConnection, day: date, nodes_per_day: int = NO
             ["source_event_id", "target_event_id", "edge_type", "method", "confidence", "reason"])
 
     summary = {"day": str(day), "records": len(rows), "clusters": clusters,
+               "topics": nodes["topic"].value_counts().to_dict(),
                "nodes": len(nodes), "edges": len(edges),
                "titles_found": titles_found}
     log.info("graph built: %s", summary)

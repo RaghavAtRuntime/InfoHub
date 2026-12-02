@@ -23,6 +23,10 @@
       <div class="row"><button id="all-countries" class="link">all</button> · <button id="no-countries" class="link">none</button></div>
     </section>
     <section>
+      <h2>Topics</h2>
+      <div id="topics" class="chips"></div>
+    </section>
+    <section>
       <h2>Top events per day <output id="topn-out"></output></h2>
       <input id="topn" type="range" min="10" max="150" step="10" value="60">
     </section>
@@ -37,7 +41,7 @@
       <h2>Event type</h2>
       <ul id="legend"></ul>
     </section>
-    <p class="muted small">Node size = importance (distinct stories covering it). Lines = related events (shared actors/countries, similar coverage, within 2 days). Data: GDELT.</p>
+    <p class="muted small">Node size = importance (distinct stories covering it). Grey lines = related events (shared actors, similar coverage, within 2 days). Purple lines = the same story continuing on another day. Data: GDELT.</p>
   </aside>
 
   <main id="graph"></main>

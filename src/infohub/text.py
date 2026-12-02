@@ -47,6 +47,11 @@ def words(text: str) -> list[str]:
 _EXT = re.compile(r"\.(s?html?|php|aspx?|cms|story)$")
 
 
+def _wordlike(w: str) -> bool:
+    """False for hex/id fragments such as 'bfd' or 'dcb' that slugs often contain."""
+    return bool(re.search(r"[aeiouy]", w)) and not (len(w) <= 4 and set(w) <= set("abcdef"))
+
+
 def _slug_segment(url: str) -> tuple[str, str]:
     """Return (host, best path segment) for a URL."""
     parts = urlsplit(url.strip().lower())
@@ -55,7 +60,7 @@ def _slug_segment(url: str) -> tuple[str, str]:
     # prefer the last segment with real words; look back at most 3 segments
     for seg in reversed(segments[-3:]):
         seg = _EXT.sub("", seg)
-        if len(_WORD.findall(seg)) >= 3:
+        if sum(map(_wordlike, _WORD.findall(seg))) >= 3:
             return host, seg
     return host, "/".join(segments)
 
@@ -84,10 +89,10 @@ def story_key(url: str) -> str:
 def slug_title(url: str) -> str:
     """Best-effort human title from a URL slug (used when no page title is available)."""
     _, seg = _slug_segment(url)
-    words = _WORD.findall(seg)
-    if len(words) < 3:
+    toks = [w for w in _WORD.findall(seg) if _wordlike(w)]
+    if len(toks) < 3:
         return urlsplit(url).netloc.removeprefix("www.")
-    text = " ".join(words)
+    text = " ".join(toks)
     return text[:1].upper() + text[1:]
 
 

@@ -8,6 +8,8 @@
    leader, not just to some member).
 3. Score each cluster, counting *distinct stories* among its mentions as its
    coverage instead of GDELT's syndication-inflated NumSources.
+
+`merge_similar` runs a second, title-based merge once page titles are known.
 """
 
 from __future__ import annotations
@@ -18,26 +20,38 @@ import numpy as np
 import pandas as pd
 
 from infohub.config import CLUSTER_SIMILARITY, ISO3_CODES
-from infohub.text import cosine_matrix, slug_title, slug_tokens, story_key
+from infohub.graph.topics import TOPIC_PENALTY, topic_of
+from infohub.text import cosine_matrix, slug_title, slug_tokens, story_key, words
 
-# Actor types treated as "the state acting". COP/JUD are excluded on purpose:
-# police and courts are mostly local crime news.
+# Explicitly coded state actors. COP/JUD are excluded on purpose (mostly local
+# crime news), and so are bare country codes ("GBR"): GDELT assigns those
+# loosely to any story set in a country.
 STATE_TYPES = frozenset({"GOV", "MIL", "LEG", "IGO", "SPY", "ELI"})
-CRIME_ROOT_CODES = frozenset({"17"})          # CAMEO 17x: coerce (arrests, detentions, sanctions...)
+CRIME_ROOT_CODES = frozenset({"17"})          # CAMEO 17x: coerce (arrests, detentions...)
 QUAD_BONUS = {1: 0.0, 2: 0.3, 3: 0.3, 4: 0.6}
-
-
-def _is_state_actor(code, typ) -> bool:
-    if isinstance(typ, str) and typ in STATE_TYPES:
-        return True
-    # A bare country code (e.g. "RUS") means GDELT resolved the actor to the country itself.
-    return isinstance(code, str) and len(code) == 3 and code in ISO3_CODES
 
 
 def _as_list(v) -> list:
     if v is None or (isinstance(v, float) and np.isnan(v)):
         return []
     return list(v)
+
+
+def score(n: dict) -> float:
+    """Importance of a node from its features (see cluster_day for the fields)."""
+    crime = (n["code_crime"] or n.get("topic") == "crime") and not n["state"]
+    return round(float(
+        1.2 * np.log1p(len(n["story_keys"]))
+        + 0.3 * np.log1p(n["max_articles"])
+        + 0.12 * n["max_goldstein"]
+        + n["quad_bonus"]
+        + 0.5 * n["state"]
+        + 0.3 * (len(n["countries"]) >= 2)
+        + 0.15 * np.log1p(n["n_stories"] - 1)
+        - 1.0 * crime
+        - 0.3 * n["location_only"]
+        - TOPIC_PENALTY.get(n.get("topic"), 0.0)
+    ), 4)
 
 
 def cluster_day(rows: pd.DataFrame, mentions: pd.DataFrame, day: date,
@@ -60,11 +74,10 @@ def cluster_day(rows: pd.DataFrame, mentions: pd.DataFrame, day: date,
     for key, g in rows.groupby("story_key", sort=False):
         g = g.sort_values("row_importance", ascending=False)
         rep = g.iloc[0]
+        countries = {c for cs in g["countries"] for c in _as_list(cs)}
         # merge on article words only; actor names ("united states") are too generic
-        tokens = slug_tokens(rep.source_url)
-        countries = sorted({c for cs in g["countries"] for c in _as_list(cs)})
-        stories.append({"key": key, "rows": g, "rep": rep, "tokens": tokens,
-                        "countries": set(countries), "strength": float(g["row_importance"].max())})
+        stories.append({"key": key, "rows": g, "rep": rep, "tokens": slug_tokens(rep.source_url),
+                        "countries": countries, "strength": float(g["row_importance"].max())})
     stories.sort(key=lambda s: s["strength"], reverse=True)
 
     # ---- 2. leader clustering
@@ -94,56 +107,91 @@ def cluster_day(rows: pd.DataFrame, mentions: pd.DataFrame, day: date,
         event_id = f"gd-{day:%Y%m%d}-{min(ids)}"
 
         keys = set(g["story_key"])
-        publishers: set[str] = set()
         if m_by_event is not None:
             for gid in ids:
                 if gid in m_by_event.groups:
-                    m = m_by_event.get_group(gid)
-                    keys |= set(m["story_key"].dropna())
-                    publishers |= set(m["source_name"].dropna())
-        effective_sources = max(1, len(keys))
+                    keys |= set(m_by_event.get_group(gid)["story_key"].dropna())
 
-        state = any(_is_state_actor(r.actor1_code, r.actor1_type) or _is_state_actor(r.actor2_code, r.actor2_type)
-                    for r in g.itertuples())
-        countries = sorted({c for cs in g["countries"] for c in _as_list(cs)})
-        actor_countries = {c for c in pd.concat([g["actor1_country"], g["actor2_country"]]).dropna()} & ISO3_CODES
-        crime = str(rep.event_root_code) in CRIME_ROOT_CODES and not state
-        location_only = not actor_countries and not state
-        quad = g["quad_class"].astype("float").map(QUAD_BONUS).fillna(0).max()
-
-        importance = (
-            1.2 * np.log1p(effective_sources)
-            + 0.3 * np.log1p(float(g["num_articles"].astype(float).max()))
-            + 0.12 * float(g["goldstein"].abs().max() if g["goldstein"].notna().any() else 0)
-            + float(quad)
-            + 0.5 * state
-            + 0.3 * (len(countries) >= 2)
-            + 0.15 * np.log1p(len(cluster) - 1)
-            - 1.0 * crime
-            - 0.3 * location_only
-        )
-        actors = list(dict.fromkeys(
-            n for n in pd.concat([g["actor1_name"], g["actor2_name"]]).dropna() if isinstance(n, str)))[:6]
-
-        nodes.append({
+        state = any(isinstance(t, str) and t in STATE_TYPES
+                    for t in pd.concat([g["actor1_type"], g["actor2_type"]]))
+        actor_countries = set(pd.concat([g["actor1_country"], g["actor2_country"]]).dropna()) & ISO3_CODES
+        gold = g["goldstein"].abs()
+        node = {
             "event_id": event_id,
             "event_date": day,
             "title": slug_title(rep.source_url),
             "domain": "geopolitics",
-            "countries": countries,
-            "actors": actors,
+            "countries": sorted({c for cs in g["countries"] for c in _as_list(cs)}),
+            "actors": list(dict.fromkeys(
+                n for n in pd.concat([g["actor1_name"], g["actor2_name"]]).dropna() if isinstance(n, str)))[:6],
             "entity_ids": [],
-            "importance": round(float(importance), 4),
             "num_sources": int(g["num_sources"].astype(float).max()),
-            "effective_sources": effective_sources,
             "source_urls": list(dict.fromkeys(g["source_url"]))[:10],
             "rep_url": rep.source_url,
             "event_root_code": rep.event_root_code if isinstance(rep.event_root_code, str) else None,
             "lat": None if pd.isna(rep.action_geo_lat) else float(rep.action_geo_lat),
             "lon": None if pd.isna(rep.action_geo_lon) else float(rep.action_geo_lon),
-            "n_publishers": len(publishers),
-        })
+            # scoring features
+            "story_keys": keys,
+            "max_articles": float(g["num_articles"].astype(float).max()),
+            "max_goldstein": float(gold.max()) if gold.notna().any() else 0.0,
+            "quad_bonus": float(g["quad_class"].astype("float").map(QUAD_BONUS).fillna(0).max()),
+            "state": state,
+            "code_crime": str(rep.event_root_code) in CRIME_ROOT_CODES,
+            "location_only": not actor_countries and not state,
+            "n_stories": len(cluster),
+            "topic": None,
+            "member_ids": ids,
+        }
+        node["effective_sources"] = len(keys)
+        node["importance"] = score(node)
+        nodes.append(node)
         members += [{"event_id": event_id, "source": "gdelt", "source_row_id": str(i)} for i in ids]
 
     nodes_df = pd.DataFrame(nodes).sort_values("importance", ascending=False).reset_index(drop=True)
     return nodes_df, pd.DataFrame(members)
+
+
+def merge_similar(nodes: pd.DataFrame, threshold: float = 0.5) -> pd.DataFrame:
+    """Second merge pass using titles (once fetched), then re-tag topics and re-score.
+
+    Leader clustering in importance order; two nodes merge when their
+    title+slug words are similar enough and they share a country.
+    """
+    nodes = nodes.sort_values("importance", ascending=False).reset_index(drop=True)
+    docs = [words(t) + slug_tokens(u) for t, u in zip(nodes["title"], nodes["rep_url"])]
+    sim = cosine_matrix(docs)
+    countries = [set(c) for c in nodes["countries"]]
+    leaders: list[int] = []
+    groups: dict[int, list[int]] = {}
+    for i in range(len(nodes)):
+        target = next((li for li in leaders
+                       if sim[i, li] >= threshold and (countries[i] & countries[li])), None)
+        if target is None:
+            leaders.append(i)
+            groups[i] = [i]
+        else:
+            groups[target].append(i)
+
+    merged = []
+    for li, idx in groups.items():
+        n = nodes.iloc[li].to_dict()
+        if len(idx) > 1:
+            rest = nodes.iloc[idx[1:]]
+            n["story_keys"] = set(n["story_keys"]).union(*rest["story_keys"])
+            n["countries"] = sorted(set(n["countries"]).union(*map(set, rest["countries"])))
+            n["actors"] = list(dict.fromkeys(list(n["actors"]) + [a for al in rest["actors"] for a in al]))[:6]
+            n["source_urls"] = list(dict.fromkeys(
+                list(n["source_urls"]) + [u for ul in rest["source_urls"] for u in ul]))[:10]
+            n["member_ids"] = list(n["member_ids"]) + [m for ml in rest["member_ids"] for m in ml]
+            n["n_stories"] = int(n["n_stories"] + rest["n_stories"].sum())
+            n["max_articles"] = max(n["max_articles"], rest["max_articles"].max())
+            n["max_goldstein"] = max(n["max_goldstein"], rest["max_goldstein"].max())
+            n["quad_bonus"] = max(n["quad_bonus"], rest["quad_bonus"].max())
+            n["state"] = bool(n["state"] or rest["state"].any())
+            n["location_only"] = bool(n["location_only"] and rest["location_only"].all())
+        n["topic"] = topic_of(n["title"])
+        n["effective_sources"] = len(n["story_keys"])
+        n["importance"] = score(n)
+        merged.append(n)
+    return pd.DataFrame(merged).sort_values("importance", ascending=False).reset_index(drop=True)
