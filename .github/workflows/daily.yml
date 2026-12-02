@@ -1,4 +1,4 @@
-name: daily-ingest
+name: daily
 
 on:
   schedule:
@@ -6,39 +6,66 @@ on:
   workflow_dispatch:
     inputs:
       date:
-        description: "UTC date to ingest (YYYY-MM-DD). Blank = yesterday."
+        description: "Last UTC date to process (YYYY-MM-DD). Blank = yesterday."
         required: false
+      days:
+        description: "Backfill this many days ending at the date"
+        required: false
+        default: "1"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: daily
+  cancel-in-progress: false
 
 jobs:
-  ingest:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3
       - run: uv sync --extra dev
       - run: uv run pytest -q
 
-      # The DuckDB file is kept between runs as a cache entry. Phase 1 will also
-      # publish the daily graph JSON to GitHub Pages.
+      # The DuckDB file carries history between runs.
       - uses: actions/cache@v4
         with:
           path: data/infohub.duckdb
           key: infohub-db-${{ github.run_id }}
           restore-keys: infohub-db-
 
-      - name: Ingest GDELT
+      - name: Ingest, build graph, export
         run: |
-          if [ -n "${{ inputs.date }}" ]; then
-            uv run infohub ingest-gdelt --date "${{ inputs.date }}"
-          else
-            uv run infohub ingest-gdelt
-          fi
+          ARGS="--days ${{ inputs.days || '1' }}"
+          if [ -n "${{ inputs.date }}" ]; then ARGS="$ARGS --date ${{ inputs.date }}"; fi
+          uv run infohub -v daily $ARGS --out site/data
 
       - name: Stats
         run: uv run infohub stats --top 25 | tee stats.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: stats-${{ github.run_id }}
-          path: stats.txt
+          name: run-${{ github.run_id }}
+          path: |
+            stats.txt
+            site/data/graph.json
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

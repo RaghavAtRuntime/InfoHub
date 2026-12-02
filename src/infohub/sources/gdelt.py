@@ -28,7 +28,15 @@ import requests
 if TYPE_CHECKING:
     import duckdb
 
-from infohub.config import CACHE_DIR, FIPS_CODES, FIPS_TO_ISO3, GDELT_MIN_SOURCES, ISO3_CODES
+from infohub.config import (
+    CACHE_DIR,
+    FIPS_CODES,
+    FIPS_TO_ISO3,
+    GDELT_MAX_STALE_DAYS,
+    GDELT_MIN_SOURCES,
+    ISO3_CODES,
+)
+from infohub.text import story_key
 
 log = logging.getLogger(__name__)
 
@@ -78,11 +86,11 @@ _QUAD_BONUS = {1: 0.0, 2: 0.3, 3: 0.3, 4: 0.6}
 
 # --------------------------------------------------------------------------- URLs / download
 
-def export_urls_for_date(day: date) -> list[str]:
-    """The 96 fifteen-minute export file URLs published on `day` (UTC)."""
+def export_urls_for_date(day: date, kind: str = "export") -> list[str]:
+    """The 96 fifteen-minute file URLs published on `day` (UTC). kind: 'export' or 'mentions'."""
     start = datetime(day.year, day.month, day.day)
     return [
-        f"{BASE_URL}/{(start + timedelta(minutes=15 * i)):%Y%m%d%H%M%S}.export.CSV.zip"
+        f"{BASE_URL}/{(start + timedelta(minutes=15 * i)):%Y%m%d%H%M%S}.{kind}.CSV.zip"
         for i in range(96)
     ]
 
@@ -105,9 +113,11 @@ def download(url: str, cache_dir: Path = CACHE_DIR, session: requests.Session | 
     return dest
 
 
-def download_day(day: date, cache_dir: Path = CACHE_DIR, workers: int = 8) -> tuple[list[Path], int]:
-    """Download all export files for a day. Returns (paths, n_failed)."""
-    urls = export_urls_for_date(day)
+def download_day(
+    day: date, cache_dir: Path = CACHE_DIR, workers: int = 8, kind: str = "export"
+) -> tuple[list[Path], int]:
+    """Download all export (or mentions) files for a day. Returns (paths, n_failed)."""
+    urls = export_urls_for_date(day, kind)
     paths: list[Path] = []
     failed = 0
     with requests.Session() as session, ThreadPoolExecutor(max_workers=workers) as pool:
@@ -151,16 +161,23 @@ def _in_scope_countries(a1: str | None, a2: str | None, geo_fips: str | None) ->
     return sorted(found)
 
 
-def filter_in_scope(raw: pd.DataFrame, min_sources: int = GDELT_MIN_SOURCES) -> pd.DataFrame:
-    """Keep records that involve an in-scope country (as actor or location) and enough sources."""
+def filter_in_scope(
+    raw: pd.DataFrame,
+    min_sources: int = GDELT_MIN_SOURCES,
+    max_stale_days: int = GDELT_MAX_STALE_DAYS,
+) -> pd.DataFrame:
+    """Keep fresh records that involve an in-scope country (as actor or location) and enough sources."""
     num_sources = pd.to_numeric(raw["NumSources"], errors="coerce").fillna(0)
+    event_day = pd.to_datetime(raw["SQLDATE"], format="%Y%m%d", errors="coerce")
+    added_day = pd.to_datetime(raw["DATEADDED"].str[:8], format="%Y%m%d", errors="coerce")
+    fresh = ((added_day - event_day).dt.days <= max_stale_days).fillna(False)
     countries = [
         _in_scope_countries(a1, a2, g)
         for a1, a2, g in zip(raw["Actor1CountryCode"], raw["Actor2CountryCode"], raw["ActionGeo_CountryCode"])
     ]
     out = raw.copy()
     out["countries"] = countries
-    mask = (out["countries"].map(len) > 0) & (num_sources >= min_sources)
+    mask = (out["countries"].map(len) > 0) & (num_sources >= min_sources) & fresh
     return out[mask].reset_index(drop=True)
 
 
@@ -272,6 +289,72 @@ def load(con: duckdb.DuckDBPyConnection, frame: pd.DataFrame) -> int:
     return after - before
 
 
+# --------------------------------------------------------------------------- mentions
+
+# GDELT 2.0 Mentions table (16 columns): one row per article mentioning an event.
+MENTION_COLUMNS: list[str] = [
+    "GLOBALEVENTID", "EventTimeDate", "MentionTimeDate", "MentionType", "MentionSourceName",
+    "MentionIdentifier", "SentenceID", "Actor1CharOffset", "Actor2CharOffset",
+    "ActionCharOffset", "InRawText", "Confidence", "MentionDocLen", "MentionDocTone",
+    "MentionDocTranslationInfo", "Extras",
+]
+
+
+def read_mentions(path: Path | str) -> pd.DataFrame:
+    df = pd.read_csv(
+        path, sep="\t", header=None, names=MENTION_COLUMNS, dtype=str,
+        keep_default_na=False, quoting=3, on_bad_lines="warn", compression="infer",
+        usecols=["GLOBALEVENTID", "MentionTimeDate", "MentionType", "MentionSourceName",
+                 "MentionIdentifier", "Confidence"],
+    )
+    return df
+
+
+def mentions_frame(raw: pd.DataFrame, keep_ids: set[int]) -> pd.DataFrame:
+    """Web mentions (MentionType 1) of the given events, with a story key per article."""
+    ids = pd.to_numeric(raw["GLOBALEVENTID"], errors="coerce")
+    m = raw[ids.isin(keep_ids) & (raw["MentionType"] == "1")].copy()
+    out = pd.DataFrame({
+        "global_event_id": pd.to_numeric(m["GLOBALEVENTID"]).astype("int64"),
+        "mention_time": pd.to_datetime(m["MentionTimeDate"], format="%Y%m%d%H%M%S", errors="coerce"),
+        "source_name": m["MentionSourceName"],
+        "url": m["MentionIdentifier"],
+        "story_key": m["MentionIdentifier"].map(story_key),
+        "confidence": pd.to_numeric(m["Confidence"], errors="coerce").astype("Int32"),
+    })
+    return out.dropna(subset=["url"]).drop_duplicates(subset=["global_event_id", "url"]).reset_index(drop=True)
+
+
+def load_mentions(con: duckdb.DuckDBPyConnection, frame: pd.DataFrame) -> int:
+    if frame.empty:
+        return 0
+    before = con.execute("SELECT count(*) FROM gdelt_mentions").fetchall()[0][0]
+    con.register("mention_batch", frame)
+    try:
+        con.execute(
+            """INSERT OR IGNORE INTO gdelt_mentions
+               (global_event_id, mention_time, source_name, url, story_key, confidence)
+               SELECT global_event_id, mention_time, source_name, url, story_key, confidence
+               FROM mention_batch"""
+        ).fetchall()
+    finally:
+        con.unregister("mention_batch")
+    return con.execute("SELECT count(*) FROM gdelt_mentions").fetchall()[0][0] - before
+
+
+def ingest_mention_files(con: duckdb.DuckDBPyConnection, paths: list[Path]) -> int:
+    """Load mentions for events already in `gdelt_events`."""
+    keep_ids = {r[0] for r in con.execute("SELECT global_event_id FROM gdelt_events").fetchall()}
+    added = 0
+    for path in paths:
+        try:
+            added += load_mentions(con, mentions_frame(read_mentions(path), keep_ids))
+        except Exception as exc:
+            log.error("could not load mentions %s: %s", path, exc)
+    log.info("loaded %s mentions", added)
+    return added
+
+
 # --------------------------------------------------------------------------- orchestration
 
 def ingest_files(
@@ -312,10 +395,18 @@ def ingest_files(
     return summary
 
 
-def ingest_date(con: duckdb.DuckDBPyConnection, day: date, cache_dir: Path = CACHE_DIR) -> dict:
-    """Download and ingest every export file GDELT published on `day` (UTC)."""
+def ingest_date(
+    con: duckdb.DuckDBPyConnection, day: date, cache_dir: Path = CACHE_DIR, mentions: bool = True
+) -> dict:
+    """Download and ingest every export (and mentions) file GDELT published on `day` (UTC)."""
     paths, failed = download_day(day, cache_dir)
-    return ingest_files(con, paths, target_date=day, files_failed=failed)
+    summary = ingest_files(con, paths, target_date=day, files_failed=failed)
+    if mentions:
+        mpaths, _ = download_day(day, cache_dir, kind="mentions")
+        summary["mentions_added"] = ingest_mention_files(con, mpaths)
+        for p in mpaths:  # mentions files are large and not needed again
+            p.unlink(missing_ok=True)
+    return summary
 
 
 def yesterday_utc() -> date:
@@ -325,5 +416,6 @@ def yesterday_utc() -> date:
 __all__ = [
     "GDELT_COLUMNS", "TABLE_COLUMNS", "export_urls_for_date", "download", "download_day",
     "read_export", "filter_in_scope", "importance_score", "to_table_frame", "load",
-    "ingest_files", "ingest_date", "yesterday_utc",
+    "ingest_files", "ingest_date", "yesterday_utc", "MENTION_COLUMNS", "read_mentions",
+    "mentions_frame", "load_mentions", "ingest_mention_files",
 ]
