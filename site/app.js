@@ -155,7 +155,8 @@ function renderTimeline(filteredAllDays) {
     const b = document.createElement("button");
     b.className = "bar" + (active.has(d) ? " on" : "");
     b.title = `${fmtDay(d)}: ${counts[i]} events`;
-    b.innerHTML = `<span style="height:${Math.round(100 * counts[i] / max)}%"></span><em>${fmtDay(d)}</em>`;
+    const label = i === 0 || d.endsWith("-01") ? fmtDay(d) : String(+d.slice(8));   // month only where it changes
+    b.innerHTML = `<span style="height:${Math.round(100 * counts[i] / max)}%"></span><em>${label}</em>`;
     b.onclick = () => { state.end = i; rebuild(); };
     return b;
   }));
