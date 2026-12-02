@@ -90,7 +90,11 @@ def _cmd_daily(args: argparse.Namespace) -> None:
         for day in feed_days:
             print(f"{day}: feeds", ingest_feeds(con, day))
         for day in feed_days:
-            print(f"{day}: graph", build_day(con, day))
+            has_gdelt = con.execute(
+                "SELECT count(*) FROM ingest_runs WHERE source='gdelt' AND target_date=? AND status IN ('ok','partial')",
+                [day]).fetchall()[0][0]
+            if has_gdelt:          # don't create a feed-only day before the history starts
+                print(f"{day}: graph", build_day(con, day))
         print("export:", export_graph(con, Path(args.out)))
     finally:
         con.close()

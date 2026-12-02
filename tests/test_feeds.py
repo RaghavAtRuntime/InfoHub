@@ -38,7 +38,9 @@ def test_parse_gdacs():
                                "name": name, "country": "Japan" if iso == "JPN" else "Philippines",
                                "iso3": iso, "severitydata": {"severitytext": "Category 3"},
                                "url": {"report": f"https://www.gdacs.org/report.aspx?eventid={eid}"}}}
-    data = {"features": [ev(1, "TC", "Orange", "JPN", "Typhoon X"),
+    stale = ev(6, "DR", "Orange", "JPN", "Drought")
+    stale["properties"]["fromdate"] = "2026-10-01T00:00:00"        # ongoing alert listed again
+    data = {"features": [stale, ev(1, "TC", "Orange", "JPN", "Typhoon X"),
                          ev(2, "FL", "Orange", "PHL", "Flood"),   # out of scope, not red
                          ev(3, "TC", "Red", "PHL", "Typhoon Y"),  # red anywhere
                          ev(4, "EQ", "Red", "JPN", "Quake"),      # quakes come from USGS
@@ -76,6 +78,8 @@ RSS = """<?xml version="1.0"?><rss version="2.0"><channel>
 <pubDate>Mon, 01 Dec 2026 19:00:00 GMT</pubDate></item>
 <item><title>Federal Reserve announces new board appointment</title><link>https://x/b</link>
 <pubDate>Mon, 01 Dec 2026 15:00:00 GMT</pubDate></item>
+<item><title>Speech by Governor X on monetary policy and the FOMC statement</title><link>https://x/s</link>
+<pubDate>Mon, 01 Dec 2026 16:00:00 GMT</pubDate></item>
 <item><title>FOMC statement</title><link>https://x/c</link><pubDate>Wed, 05 Nov 2026 19:00:00 GMT</pubDate></item>
 </channel></rss>"""
 
@@ -95,7 +99,8 @@ def test_parse_central_bank_rss_and_atom():
 
 def test_parse_hn():
     data = {"hits": [{"objectID": str(i), "title": f"Story {i}", "url": f"https://e.com/{i}",
-                      "points": p, "num_comments": 10} for i, p in enumerate([1500, 250, 400, 900])]}
+                      "points": p, "num_comments": 10} for i, p in enumerate([1500, 250, 400, 900])]
+            + [{"objectID": "9", "title": "Tell HN: Happy Thanksgiving", "points": 2000}]}
     rows = feeds.parse_hn(data, DAY)
     assert [r["details"].count("points") for r in rows] == [1, 1, 1]
     assert [r["title"] for r in rows] == ["Story 0", "Story 3", "Story 2"]
@@ -125,7 +130,12 @@ def test_feeds_end_to_end(tmp_path, monkeypatch):
     assert summary == {"usgs": 1, "fred": 1, "hn": "error: RuntimeError"}   # one failure doesn't stop others
     feeds.ingest_feeds(con, DAY)                                              # idempotent
     assert con.execute("SELECT count(*) FROM feed_events").fetchall()[0][0] == 2
+    monkeypatch.setitem(feeds.FETCHERS, "usgs", lambda d: [])                 # source now returns nothing
+    feeds.ingest_feeds(con, DAY, ["usgs"])
+    assert con.execute("SELECT count(*) FROM feed_events").fetchall()[0][0] == 1
+    monkeypatch.setitem(feeds.FETCHERS, "usgs", lambda d: [quake])
 
+    feeds.ingest_feeds(con, DAY, ["usgs"])
     gdelt.ingest_files(con, [Path(__file__).parent / "fixtures" / "sample.export.CSV"], target_date=DAY)
     out = build_day(con, DAY, fetch_titles=False)
     assert out["feed_nodes"] == 2 and out["nodes"] >= 5

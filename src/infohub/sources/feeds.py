@@ -141,6 +141,10 @@ def parse_gdacs(data: dict, day: date) -> list[dict]:
         level = (p.get("alertlevel") or "").capitalize()
         if etype == "EQ" or level not in ("Orange", "Red"):   # quakes come from USGS
             continue
+        # GDACS lists ongoing alerts every day; keep each episode once, on the day it started
+        started = str(p.get("fromdate") or "")[:10]
+        if started and started != day.isoformat():
+            continue
         isos = {p.get("iso3")} | {c.get("iso3") for c in p.get("affectedcountries") or [] if isinstance(c, dict)}
         scoped = sorted(i for i in isos if i in ISO3_CODES)
         if not scoped and level != "Red":
@@ -151,7 +155,8 @@ def parse_gdacs(data: dict, day: date) -> list[dict]:
         sev = (p.get("severitydata") or {}).get("severitytext")
         title = f"{level} alert: {name}" + (f" ({sev})" if sev else "")
         if p.get("country") and p["country"] not in title:
-            title += f" in {p['country']}"
+            names = [c.strip() for c in str(p["country"]).split(",") if c.strip()]
+            title += " in " + (", ".join(names) if len(names) <= 3 else f"{', '.join(names[:3])} +{len(names) - 3} more")
         url = (p.get("url") or {}).get("report") if isinstance(p.get("url"), dict) else p.get("url")
         imp = {"Orange": 6.0, "Red": 7.5}[level]
         out.append(_row(day, "gdacs", f"{etype}{p.get('eventid')}-{p.get('episodeid', '')}", title, url,
@@ -161,7 +166,7 @@ def parse_gdacs(data: dict, day: date) -> list[dict]:
 
 
 def fetch_gdacs(day: date) -> list[dict]:
-    data = _get(GDACS_URL, fromdate=(day - timedelta(days=1)).isoformat(), todate=day.isoformat(),
+    data = _get(GDACS_URL, fromdate=day.isoformat(), todate=day.isoformat(),
                 alertlevel="Orange;Red").json()
     return parse_gdacs(data, day)
 
@@ -244,15 +249,15 @@ def fetch_fred_moves(day: date) -> list[dict]:
 # (bank, country codes, feed url, keyword regex that marks a rate decision)
 CENTRAL_BANKS = [
     ("Federal Reserve", ["USA"], "https://www.federalreserve.gov/feeds/press_monetary.xml",
-     r"FOMC statement|federal funds rate|monetary policy"),
+     r"FOMC statement|target range for the federal funds rate"),
     ("Bank of Canada", ["CAN"], "https://www.bankofcanada.ca/content_type/press-releases/feed/",
-     r"policy (interest )?rate|interest rate announcement"),
+     r"(maintains|holds|lowers|raises|cuts|increases|reduces).*policy (interest )?rate|interest rate announcement"),
     ("Bank of England", ["GBR"], "https://www.bankofengland.co.uk/rss/news",
      r"Bank Rate|Monetary Policy Summary"),
     ("European Central Bank", ["FRA", "DEU", "ITA"], "https://www.ecb.europa.eu/rss/press.html",
      r"monetary policy decisions"),
     ("Bank of Japan", ["JPN"], "https://www.boj.or.jp/en/rss/whatsnew.xml",
-     r"Statement on Monetary Policy|monetary policy"),
+     r"Statement on Monetary Policy|Changes in the Guideline for Market Operations"),
     ("Reserve Bank of India", ["IND"], "https://www.rbi.org.in/pressreleases_rss.xml",
      r"Monetary Policy Statement|repo rate|Monetary Policy Committee"),
 ]
@@ -288,9 +293,14 @@ def _rss_items(xml_text: str) -> list[dict]:
     return items
 
 
+_NOT_DECISION = re.compile(r"\b(speech|remarks|testimony|minutes|summary of opinions|webcast|conference)\b", re.I)
+
+
 def parse_central_bank(xml_text: str, bank: str, countries: list[str], pattern: str, day: date) -> list[dict]:
     out = []
     for it in _rss_items(xml_text):
+        if _NOT_DECISION.search(it["title"]):
+            continue
         if it["published"] is None or it["published"].astimezone(UTC).date() != day:
             continue
         if not re.search(pattern, it["title"], re.I):
@@ -317,7 +327,8 @@ HN_URL = "https://hn.algolia.com/api/v1/search"
 
 
 def parse_hn(data: dict, day: date, limit: int = HN_MAX_PER_DAY) -> list[dict]:
-    hits = [h for h in data.get("hits", []) if (h.get("points") or 0) >= HN_MIN_POINTS and h.get("title")]
+    hits = [h for h in data.get("hits", []) if (h.get("points") or 0) >= HN_MIN_POINTS and h.get("title")
+            and not re.match(r"(Ask|Tell|Show) HN\b", h["title"])]          # community chatter, not events
     hits.sort(key=lambda h: -(h.get("points") or 0))
     out = []
     for h in hits[:limit]:
@@ -354,6 +365,8 @@ def ingest_feeds(con: duckdb.DuckDBPyConnection, day: date, sources: list[str] |
             got = FETCHERS[name](day)
             rows += got
             summary[name] = len(got)
+            # a successful fetch is the truth for that day: drop rows it no longer returns
+            con.execute("DELETE FROM feed_events WHERE event_date = ? AND source = ?", [day, name]).fetchall()
         except Exception as exc:
             log.warning("feed %s failed for %s: %s", name, day, exc)
             summary[name] = f"error: {type(exc).__name__}"
