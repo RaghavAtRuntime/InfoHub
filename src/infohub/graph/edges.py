@@ -109,11 +109,12 @@ def related_edges(nodes: pd.DataFrame, focus_day: date,
                 continue
             shared = ents[i].keys() & ents[j].keys()
             specific = [k for k in shared if k.startswith("e:")]
-            from_headline = [k for k in specific if k in heads[i] or k in heads[j]]
+            in_both = [k for k in specific if k in heads[i] and k in heads[j]]
             txt = float(sim[i, j])
-            # need real textual overlap, a shared headline entity, or a GDELT actor backed by some text overlap
+            # Need real textual overlap, an entity named in BOTH headlines, or a shared entity backed by
+            # some text overlap. (GDELT's actor coding alone is too loose: it tags 'Google' on gift guides.)
             if not (txt >= 0.3
-                    or (from_headline and (txt >= 0.05 or sum(weight[k] for k in from_headline) >= 3.0))
+                    or (in_both and (txt >= 0.05 or sum(weight[k] for k in in_both) >= 3.0))
                     or (specific and txt >= 0.15)):
                 continue
             union = ents[i].keys() | ents[j].keys()

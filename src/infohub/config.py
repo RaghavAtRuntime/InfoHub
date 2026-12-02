@@ -57,3 +57,11 @@ EDGES_PER_NODE = 5            # keep only each node's strongest links
 CLUSTER_SIMILARITY = 0.45     # TF-IDF cosine needed to merge two articles into one event
 EXPORT_DAYS = 14
 FETCH_TITLES = os.environ.get("INFOHUB_FETCH_TITLES", "1") == "1"
+
+# ---- Structured feeds (Phase 2)
+FEED_NODES_PER_DAY = int(os.environ.get("INFOHUB_FEED_NODES_PER_DAY", "40"))
+QUAKE_MIN_MAG_SCOPE = 6.0      # in-scope countries
+QUAKE_MIN_MAG_GLOBAL = 7.0     # anywhere
+MARKET_MOVE_Z = 2.0            # daily move must be this many std devs from normal
+HN_MIN_POINTS = 300
+HN_MAX_PER_DAY = 8
