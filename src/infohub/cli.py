@@ -43,7 +43,7 @@ def _cmd_stats(args: argparse.Namespace) -> None:
     con = db.connect(args.db)
     where, params = ("WHERE event_date = ?", [args.date]) if args.date else ("", [])
     try:
-        total = con.execute(f"SELECT count(*) FROM gdelt_events {where}", params).fetchone()[0]
+        total = con.execute(f"SELECT count(*) FROM gdelt_events {where}", params).fetchall()[0][0]
         print(f"\nGDELT records{' on ' + str(args.date) if args.date else ''}: {total:,}\n")
         if not total:
             return
@@ -62,7 +62,7 @@ def _cmd_stats(args: argparse.Namespace) -> None:
         print("\nImportance percentiles (use these to choose the Phase 1 threshold):")
         p = con.execute(
             f"""SELECT quantile_cont(importance, [0.5, 0.9, 0.99, 0.999]) FROM gdelt_events {where}""",
-            params).fetchone()[0]
+            params).fetchall()[0][0]
         print("  p50={:.2f}  p90={:.2f}  p99={:.2f}  p99.9={:.2f}".format(*p))
 
         print(f"\nTop {args.top} by importance:")

@@ -21,4 +21,4 @@ def connect(path: Path | str = DB_PATH) -> duckdb.DuckDBPyConnection:
 
 def init_schema(con: duckdb.DuckDBPyConnection) -> None:
     sql = files("infohub").joinpath("schema.sql").read_text(encoding="utf-8")
-    con.execute(sql)
+    con.execute(sql).fetchall()
