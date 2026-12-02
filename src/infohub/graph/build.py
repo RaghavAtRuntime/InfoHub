@@ -10,6 +10,7 @@ import pandas as pd
 
 from infohub.config import EDGE_WINDOW_DAYS, FETCH_TITLES, NODES_PER_DAY
 from infohub.graph.cluster import cluster_day, merge_similar
+from infohub.graph.entities import extract as extract_entities
 from infohub.text import words
 from infohub.graph.edges import related_edges
 
@@ -57,7 +58,10 @@ def build_day(con: duckdb.DuckDBPyConnection, day: date, nodes_per_day: int = NO
         titles = {u: t for u, t in titles.items() if len(words(t)) >= 3}   # skip junk like "News"
         nodes["title"] = [titles.get(u, t) for u, t in zip(nodes["rep_url"], nodes["title"])]
         titles_found = sum(u in titles for u in nodes["rep_url"])
-    nodes = merge_similar(nodes).head(nodes_per_day)
+    nodes = merge_similar(nodes)
+    # an event we can't name is no use to a reader (title fell back to a bare domain)
+    nodes = nodes[nodes["title"].str.contains(" ", regex=False)].head(nodes_per_day).copy()
+    nodes["entity_ids"] = [sorted(e) for e in extract_entities(nodes["title"].tolist())]
     members = pd.DataFrame([{"event_id": eid, "source": "gdelt", "source_row_id": str(m)}
                             for eid, ms in zip(nodes["event_id"], nodes["member_ids"]) for m in ms])
     nodes["summary"] = None
@@ -72,7 +76,7 @@ def build_day(con: duckdb.DuckDBPyConnection, day: date, nodes_per_day: int = NO
     _insert(con, "event_members", members, ["event_id", "source", "source_row_id"])
 
     window = con.execute(
-        "SELECT event_id, event_date, title, countries, actors, rep_url FROM events "
+        "SELECT event_id, event_date, title, countries, actors, rep_url, entity_ids FROM events "
         "WHERE event_date BETWEEN ? AND ?",
         [day - timedelta(days=EDGE_WINDOW_DAYS), day + timedelta(days=EDGE_WINDOW_DAYS)]).df()
     edges = related_edges(window, day)

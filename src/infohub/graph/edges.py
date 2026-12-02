@@ -1,9 +1,9 @@
 """Edge pass A: cheap links between event nodes.
 
-    confidence = 0.6 * text similarity + 0.4 * weighted entity overlap
+    confidence = 0.4 * text similarity + 0.6 * weighted entity overlap
 
-Entity overlap is an IDF-weighted Jaccard over countries and *specific* actor
-names; country entities count at reduced weight and generic GDELT roles
+Entity overlap is an IDF-weighted Jaccard over countries, *specific* GDELT
+actor names and named entities from headlines (see entities.py); country entities count at reduced weight and generic GDELT roles
 ("JUDGE", "GOVERNMENT", "AMERICAN") are ignored, so sharing "United States"
 alone never makes a link.
 
@@ -36,8 +36,10 @@ WORKER UNION PARTY OPPOSITION LEGISLATOR PARLIAMENT INTELLIGENCE CRIMINAL SUSPEC
 TERRORIST PROTESTER ACTIVIST MILITANT REBEL SOLDIER CHILD CHILDREN WOMAN MAN MEN WOMEN STATE
 CABINET CONGRESS SENATE MINISTER LEADER SPOKESMAN SPOKESPERSON COMMISSION COUNCIL MAYOR GOVERNOR
 INVESTOR BANK INDUSTRY MANUFACTURER PROTESTERS VOTER VOTERS FAMILY TEACHER PATIENT
+REUTERS AFP BBC CNN AP
 """.split()) | {"PRIME MINISTER", "CHIEF MINISTER", "FEDERAL JUDGE", "LAW ENFORCEMENT", "POLICE OFFICER",
-                "SECURITY FORCES", "WHITE HOUSE", "SUPREME COURT", "FOREIGN MINISTER", "STATE MEDIA"}
+                "SECURITY FORCES", "WHITE HOUSE", "SUPREME COURT", "FOREIGN MINISTER", "STATE MEDIA",
+                "ASSOCIATED PRESS", "NEW YORK TIMES", "WASHINGTON POST", "FOX NEWS"}
 COUNTRY_WEIGHT = 0.3       # countries are shared by many unrelated events
 CONTINUES_SIMILARITY = 0.75
 
@@ -49,18 +51,32 @@ def _as_list(v) -> list:
 
 
 def node_entities(row) -> dict[str, str]:
-    """entity key -> display label. Keys starting with 'c:' are countries."""
+    """entity key -> display label. 'c:' = country, 'e:' = specific actor/headline entity.
+
+    GDELT actors and headline entities share the 'e:' namespace so that the
+    actor "NVIDIA" matches the headline entity "Nvidia".
+    """
     ents = {f"c:{c}": ISO3_NAME.get(c, c) for c in _as_list(row.countries)}
     for a in _as_list(row.actors):
         name = a.strip().upper() if isinstance(a, str) else ""
         if name and name not in _COUNTRY_ACTOR_NAMES and name not in GENERIC_ACTORS:
-            ents[f"a:{name}"] = name.title()
+            ents[f"e:{name.lower()}"] = name.title()
+    for k in _as_list(getattr(row, "entity_ids", None)):
+        if isinstance(k, str) and ":" in k:
+            v = k.split(":", 1)[1]
+            ents.setdefault(f"e:{v}", v.title())
     return ents
+
+
+def headline_entities(row) -> set[str]:
+    """'e:' keys that come from the headline (stronger evidence than GDELT actor coding)."""
+    return {f"e:{k.split(':', 1)[1]}" for k in _as_list(getattr(row, "entity_ids", None))
+            if isinstance(k, str) and ":" in k}
 
 
 def node_tokens(row) -> list[str]:
     toks = slug_tokens(row.rep_url) if isinstance(row.rep_url, str) else []
-    if isinstance(row.title, str):
+    if isinstance(row.title, str) and " " in row.title:      # skip bare-domain fallback titles
         toks += words(row.title)
     return toks
 
@@ -75,6 +91,7 @@ def related_edges(nodes: pd.DataFrame, focus_day: date,
         return pd.DataFrame(columns=cols)
     nodes = nodes.reset_index(drop=True)
     ents = [node_entities(r) for r in nodes.itertuples()]
+    heads = [headline_entities(r) for r in nodes.itertuples()]
     df = Counter(k for e in ents for k in e)
     n = len(nodes)
     weight = {k: (math.log((1 + n) / (1 + c)) + 0.1) * (COUNTRY_WEIGHT if k.startswith("c:") else 1.0)
@@ -91,14 +108,17 @@ def related_edges(nodes: pd.DataFrame, focus_day: date,
             if abs((dates[i] - dates[j]).days) > window_days:
                 continue
             shared = ents[i].keys() & ents[j].keys()
-            specific = [k for k in shared if k.startswith("a:")]
+            specific = [k for k in shared if k.startswith("e:")]
+            from_headline = [k for k in specific if k in heads[i] or k in heads[j]]
             txt = float(sim[i, j])
-            # need real textual overlap, or specific actors in common
-            if not (txt >= 0.3 or (specific and txt >= 0.1) or len(specific) >= 2):
+            # need real textual overlap, a shared headline entity, or a GDELT actor backed by some text overlap
+            if not (txt >= 0.3
+                    or (from_headline and (txt >= 0.05 or sum(weight[k] for k in from_headline) >= 3.0))
+                    or (specific and txt >= 0.15)):
                 continue
             union = ents[i].keys() | ents[j].keys()
             ent = sum(weight[k] for k in shared) / max(sum(weight[k] for k in union), 1e-9)
-            conf = 0.6 * txt + 0.4 * ent
+            conf = 0.4 * txt + 0.6 * ent
             if conf < min_conf:
                 continue
             same_story = txt >= CONTINUES_SIMILARITY and dates[i] != dates[j]

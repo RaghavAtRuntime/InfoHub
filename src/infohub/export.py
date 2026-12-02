@@ -41,7 +41,7 @@ def export_graph(con: duckdb.DuckDBPyConnection, out_dir: Path, days: int = EXPO
         start = latest - timedelta(days=days - 1)
         nodes = con.execute(
             """SELECT event_id, event_date, title, countries, actors, importance, effective_sources,
-                      rep_url, source_urls, lat, lon, event_root_code, domain, topic
+                      rep_url, source_urls, lat, lon, event_root_code, domain, topic, entity_ids
                FROM events WHERE event_date BETWEEN ? AND ? ORDER BY event_date, importance DESC""",
             [start, latest]).fetchall()
         ids = {n[0] for n in nodes}
@@ -59,6 +59,7 @@ def export_graph(con: duckdb.DuckDBPyConnection, out_dir: Path, days: int = EXPO
                 "actors": _clean(n[4]) or [], "importance": round(n[5], 3), "sources": n[6],
                 "url": n[7], "urls": (_clean(n[8]) or [])[:5], "lat": _clean(n[9]), "lon": _clean(n[10]),
                 "code": n[11], "domain": n[12], "topic": n[13] or "other",
+                "entities": [k.split(":", 1)[1].title() for k in (_clean(n[14]) or [])],
             } for n in nodes],
             "edges": [{"source": e[0], "target": e[1], "type": e[2],
                        "confidence": round(e[3], 3), "reason": e[4]} for e in edges],

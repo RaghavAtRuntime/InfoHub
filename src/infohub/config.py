@@ -52,7 +52,7 @@ GDELT_MAX_STALE_DAYS = int(os.environ.get("INFOHUB_GDELT_MAX_STALE_DAYS", "3"))
 # ---- Graph building (Phase 1)
 NODES_PER_DAY = int(os.environ.get("INFOHUB_NODES_PER_DAY", "150"))
 EDGE_WINDOW_DAYS = 2          # events up to this many days apart can be linked
-EDGE_MIN_CONFIDENCE = 0.30
+EDGE_MIN_CONFIDENCE = 0.25
 EDGES_PER_NODE = 5            # keep only each node's strongest links
 CLUSTER_SIMILARITY = 0.45     # TF-IDF cosine needed to merge two articles into one event
 EXPORT_DAYS = 14

@@ -105,7 +105,8 @@ function rebuild() {
   for (const n of nodes) {
     const t = (n.importance - minImp) / Math.max(maxImp - minImp, 1e-6);
     graph.addNode(n.id, {
-      label: n.title, x: Math.random() * 100, y: Math.random() * 100,
+      label: n.title, search: (n.title + " " + (n.entities || []).join(" ") + " " + n.actors.join(" ")).toLowerCase(),
+      x: Math.random() * 100, y: Math.random() * 100,
       size: 3 + 14 * t * t, color: typeOf(n.code).color,
     });
   }
@@ -146,7 +147,7 @@ function nodeReducer(id, attrs) {
   const res = { ...attrs };
   const focus = focusSet();
   const q = state.query;
-  if (q && !attrs.label.toLowerCase().includes(q)) { res.color = "#2a3039"; res.label = ""; }
+  if (q && !attrs.search.includes(q)) { res.color = "#2a3039"; res.label = ""; }
   else if (q) { res.highlighted = true; res.forceLabel = true; }
   if (focus) {
     if (focus.has(id)) { res.forceLabel = true; res.zIndex = 1; }
@@ -187,7 +188,8 @@ function select(id) {
     <dl class="facts">
       <dt>Date</dt><dd>${esc(n.date)}</dd>
       <dt>Countries</dt><dd>${n.countries.map((c) => esc(data.countries[c] || c)).join(", ")}</dd>
-      <dt>Actors</dt><dd>${esc(n.actors.join(", ") || "—")}</dd>
+      <dt>Entities</dt><dd>${esc((n.entities || []).join(", ") || "—")}</dd>
+      <dt>GDELT actors</dt><dd>${esc(n.actors.join(", ") || "—")}</dd>
       <dt>Coverage</dt><dd>${n.sources} distinct ${n.sources === 1 ? "story" : "stories"}</dd>
       <dt>Importance</dt><dd>${n.importance.toFixed(2)} (#${n.rank} that day)</dd>
     </dl>

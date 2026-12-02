@@ -141,3 +141,25 @@ def test_build_and_export_end_to_end(tmp_path):
     payload = json.loads((tmp_path / "out" / "graph.json").read_text())
     assert info["nodes"] == first["nodes"] and payload["days"] == ["2026-12-01"]
     assert {"id", "title", "countries", "importance", "sources", "code", "topic"} <= payload["nodes"][0].keys()
+
+
+def test_entities_heuristic_and_alias(monkeypatch):
+    from infohub.graph import entities
+    monkeypatch.setattr(entities, "_nlp", lambda: None)
+    out = entities.extract([
+        "Lawmakers describe willful blindness by Nvidia's Jensen Huang",
+        "Congress grills Huang over chips sent to China",
+        "Schumer Wins Reelection To Lead Senate Democrats",          # Title Case -> no signal
+    ])
+    assert "ent:nvidia" in out[0] and "ent:huang" in out[0]       # alias from "Jensen Huang"
+    assert "ent:huang" in out[1] and "ent:china" not in out[1]     # in-scope country skipped
+    assert out[2] == {}
+
+
+def test_entities_spacy_if_installed():
+    import pytest
+    from infohub.graph import entities
+    if not entities.using_spacy():
+        pytest.skip("spaCy model not installed")
+    out = entities.extract(["Nvidia's Jensen Huang questioned by Congress over Taiwan chip exports"])[0]
+    assert "per:huang" in out and "org:nvidia" in out
