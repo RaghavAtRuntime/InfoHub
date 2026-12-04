@@ -4,8 +4,6 @@ name: influence-smoke
 # Qwen 3.5 model in Ollama (on CPU, so slow: use a small --limit). Nothing is
 # committed; the judgements are uploaded as an artifact for review.
 on:
-  push:
-    branches: [phase3-influence]   # TEMPORARY: lets the branch be tested before merge
   workflow_dispatch:
     inputs:
       model:

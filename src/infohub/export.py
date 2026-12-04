@@ -69,10 +69,10 @@ def export_graph(con: duckdb.DuckDBPyConnection, out_dir: Path, days: int = EXPO
     path.write_text(json.dumps(payload, separators=(",", ":"), default=str), encoding="utf-8")
 
     # pairs for the local model to judge (see influence/judge.py), minus those already judged
+    from infohub.influence.apply import load_judgements
     from infohub.influence.candidates import build_candidates
-    from infohub.influence.judge import judged_keys
 
-    pairs = build_candidates(payload["nodes"], payload["edges"], judged_keys(influence_file))
+    pairs = build_candidates(payload["nodes"], payload["edges"], judgements=load_judgements(influence_file))
     (out_dir / "candidates.json").write_text(json.dumps(
         {"generated_at": payload["generated_at"], "pairs": pairs}, separators=(",", ":"), default=str),
         encoding="utf-8")

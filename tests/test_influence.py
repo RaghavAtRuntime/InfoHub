@@ -152,3 +152,20 @@ def test_same_story_pairs_skipped_and_events_capped():
     pairs = build_candidates([hub, dup, *others], edges)
     assert pair_key(hub["id"], dup["id"]) not in {p["key"] for p in pairs}      # same story
     assert sum(hub["id"] in p["key"] for p in pairs) == 3                        # per-event cap
+
+
+def test_subject_cap_and_learned_stories():
+    day = "2026-12-01"
+    ns = []
+    for i in range(10):
+        words_ = ["export", "hearing", "pardon", "lawsuit", "shares", "board", "chips", "senate", "probe", "ceo"]
+        n = node(i, day, f"{words_[i]} {chr(97 + i) * 5} {chr(107 + i) * 4}", 9 - i * 0.1, ("USA",))
+        n["entities"] = ["Nvidia", "Huang"]
+        ns.append(n)
+    edges = [{"source": ns[i]["id"], "target": ns[j]["id"], "type": "related", "confidence": 0.6}
+             for i in range(10) for j in range(i + 1, 10)]
+    pairs = build_candidates(ns, edges)
+    assert len(pairs) == 3                                   # one subject, capped at 3 per day
+    same = [{"key": pair_key(ns[i]["id"], ns[i + 1]["id"]), "source": ns[i]["id"], "target": ns[i + 1]["id"],
+             "relation": "same_story"} for i in range(9)]    # the model said they're all one story
+    assert build_candidates(ns, edges, judgements=same) == []

@@ -22,7 +22,32 @@ from infohub.config import CANDIDATE_MAX_GAP_DAYS, CANDIDATES_PER_DAY
 from infohub.text import words
 
 MAX_TITLE_OVERLAP = 0.6    # near-identical headlines; subtler duplicates are left to the model (same_story)
-MAX_PAIRS_PER_EVENT = 3    # so one big story can't use up the day's budget
+MAX_PAIRS_PER_EVENT = 3    # so one big story can't use up the day's budget...
+MAX_PAIRS_PER_SUBJECT = 3  # ...nor one subject: pairs sharing the same set of named entities (e.g. Nvidia + Huang)
+
+
+class _Stories:
+    """Union-find over events the model has called the same story; pairs inside a story aren't offered again."""
+
+    def __init__(self, judgements: list[dict]):
+        self.parent: dict[str, str] = {}
+        for j in judgements:
+            if j.get("relation") == "same_story":
+                self.union(j["source"], j["target"])
+
+    def find(self, x: str) -> str:
+        while self.parent.get(x, x) != x:
+            self.parent[x] = self.parent.get(self.parent[x], self.parent[x])
+            x = self.parent[x]
+        return x
+
+    def union(self, a: str, b: str) -> None:
+        self.parent.setdefault(a, a)
+        self.parent.setdefault(b, b)
+        self.parent[self.find(a)] = self.find(b)
+
+    def same(self, a: str, b: str) -> bool:
+        return a in self.parent and b in self.parent and self.find(a) == self.find(b)
 
 
 def pair_key(a_id: str, b_id: str) -> str:
@@ -48,8 +73,12 @@ def _brief(n: dict) -> dict:
 
 
 def build_candidates(nodes: list[dict], edges: list[dict], judged: set[str] | None = None,
-                     per_day: int = CANDIDATES_PER_DAY, max_gap: int = CANDIDATE_MAX_GAP_DAYS) -> list[dict]:
-    judged = judged or set()
+                     per_day: int = CANDIDATES_PER_DAY, max_gap: int = CANDIDATE_MAX_GAP_DAYS,
+                     judgements: list[dict] | None = None) -> list[dict]:
+    """judged: keys already judged (never offered again); judgements: full records, used to learn stories."""
+    judgements = judgements or []
+    judged = (judged or set()) | {j["key"] for j in judgements if "key" in j}
+    stories = _Stories(judgements)
     by_id = {n["id"]: n for n in nodes}
     # importance rank within (day, kind) so "major" means major for that day
     rank: dict[str, int] = {}
@@ -69,7 +98,7 @@ def build_candidates(nodes: list[dict], edges: list[dict], judged: set[str] | No
         if _norm_title(a["title"]) == _norm_title(b["title"]) or _overlap(a["title"], b["title"]) >= MAX_TITLE_OVERLAP:
             return          # two reports of the same story: continuation, not influence
         key = pair_key(a["id"], b["id"])
-        if key in judged:
+        if key in judged or stories.same(a["id"], b["id"]):
             return
         if key not in scored or scored[key][0] < score:
             scored[key] = (score, a["id"], b["id"], why)
@@ -130,17 +159,30 @@ def build_candidates(nodes: list[dict], edges: list[dict], judged: set[str] | No
     per_b_day = defaultdict(list)
     for key, (score, a, b, why) in scored.items():
         per_b_day[by_id[b]["date"]].append((score, key, a, b, why))
+    def subject(a: str, b: str) -> tuple:
+        shared = set(by_id[a].get("entities") or []) & set(by_id[b].get("entities") or [])
+        return tuple(sorted(shared)) or ("countries",) + tuple(sorted(
+            set(by_id[a].get("countries") or []) & set(by_id[b].get("countries") or [])))
+
     out = []
     uses: Counter[str] = Counter()
+    subjects: Counter[tuple] = Counter()
+    seen_titles: set[tuple] = set()      # the same two headlines can recur as events on different days
     for day in sorted(per_b_day, reverse=True):          # newest day first: judged first when --limit is used
         kept = 0
         for score, key, a, b, why in sorted(per_b_day[day], reverse=True):
             if kept >= per_day:
                 break
-            if uses[a] >= MAX_PAIRS_PER_EVENT or uses[b] >= MAX_PAIRS_PER_EVENT:
+            titles = tuple(sorted((_norm_title(by_id[a]["title"]), _norm_title(by_id[b]["title"]))))
+            if titles in seen_titles:
+                continue
+            subj = (day, subject(a, b))
+            if uses[a] >= MAX_PAIRS_PER_EVENT or uses[b] >= MAX_PAIRS_PER_EVENT or subjects[subj] >= MAX_PAIRS_PER_SUBJECT:
                 continue
             uses[a] += 1
             uses[b] += 1
+            subjects[subj] += 1
+            seen_titles.add(titles)
             kept += 1
             out.append({"key": key, "why": why, "prior": round(score, 3),
                         "a": _brief(by_id[a]), "b": _brief(by_id[b])})
