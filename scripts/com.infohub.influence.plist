@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Runs the local influence judge every day at 08:30 (after the 01:17 GitHub run).
+  1. Replace REPO_PATH below with the absolute path of your InfoHub checkout.
+  2. cp scripts/com.infohub.influence.plist ~/Library/LaunchAgents/
+  3. launchctl load ~/Library/LaunchAgents/com.infohub.influence.plist
+  Logs: /tmp/infohub-influence.log   (If the Mac is asleep at 08:30, it runs at wake.)
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.infohub.influence</string>
+  <key>ProgramArguments</key>
+  <array><string>REPO_PATH/scripts/run-influence.sh</string></array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>30</integer></dict>
+  <key>StandardOutPath</key><string>/tmp/infohub-influence.log</string>
+  <key>StandardErrorPath</key><string>/tmp/infohub-influence.log</string>
+</dict>
+</plist>

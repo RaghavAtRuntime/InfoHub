@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from infohub.config import COUNTRIES, EXPORT_DAYS
+from infohub.config import COUNTRIES, EXPORT_DAYS, INFLUENCE_FILE
 from infohub.graph.topics import TOPICS
 
 if TYPE_CHECKING:
@@ -32,7 +32,8 @@ def _clean(v):
     return v
 
 
-def export_graph(con: duckdb.DuckDBPyConnection, out_dir: Path, days: int = EXPORT_DAYS) -> dict:
+def export_graph(con: duckdb.DuckDBPyConnection, out_dir: Path, days: int = EXPORT_DAYS,
+                 influence_file: Path = INFLUENCE_FILE) -> dict:
     latest = con.execute("SELECT max(event_date) FROM events").fetchall()[0][0]
     out_dir.mkdir(parents=True, exist_ok=True)
     if latest is None:
@@ -46,7 +47,7 @@ def export_graph(con: duckdb.DuckDBPyConnection, out_dir: Path, days: int = EXPO
             [start, latest]).fetchall()
         ids = {n[0] for n in nodes}
         edges = [e for e in con.execute(
-            "SELECT source_event_id, target_event_id, edge_type, confidence, reason FROM edges").fetchall()
+            "SELECT source_event_id, target_event_id, edge_type, confidence, reason, method FROM edges").fetchall()
             if e[0] in ids and e[1] in ids]
         payload = {
             "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -61,11 +62,20 @@ def export_graph(con: duckdb.DuckDBPyConnection, out_dir: Path, days: int = EXPO
                 "code": n[11], "domain": n[12], "topic": n[13] or "other",
                 "entities": [k.split(":", 1)[1].title() for k in (_clean(n[14]) or [])],
             } for n in nodes],
-            "edges": [{"source": e[0], "target": e[1], "type": e[2],
+            "edges": [{"source": e[0], "target": e[1], "type": e[2], "method": e[5],
                        "confidence": round(e[3], 3), "reason": e[4]} for e in edges],
         }
     path = out_dir / "graph.json"
     path.write_text(json.dumps(payload, separators=(",", ":"), default=str), encoding="utf-8")
+
+    # pairs for the local model to judge (see influence/judge.py), minus those already judged
+    from infohub.influence.candidates import build_candidates
+    from infohub.influence.judge import judged_keys
+
+    pairs = build_candidates(payload["nodes"], payload["edges"], judged_keys(influence_file))
+    (out_dir / "candidates.json").write_text(json.dumps(
+        {"generated_at": payload["generated_at"], "pairs": pairs}, separators=(",", ":"), default=str),
+        encoding="utf-8")
     return {"path": str(path), "days": payload["days"], "nodes": len(payload["nodes"]),
-            "edges": len(payload["edges"])}
+            "edges": len(payload["edges"]), "candidates": len(pairs)}
 
