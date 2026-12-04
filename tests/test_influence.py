@@ -32,6 +32,7 @@ def test_candidates_cover_related_crossdomain_and_skip_judged():
     k13 = pair_key(NODES[0]["id"], NODES[2]["id"])
     assert keys[k12]["why"] == "related" and keys[k12]["a"]["id"] == NODES[0]["id"]   # earlier first
     assert keys[k13]["why"] == "cross-domain"                                         # market vs tariff news
+    assert pairs[0]["b"]["date"] == "2026-12-01"                                      # newest day first
     assert not any(NODES[3]["id"] in k for k in keys)        # Canada shares nothing
     assert not any(NODES[4]["id"] in k for k in keys)        # > 3 days apart
     assert k12 not in {p["key"] for p in build_candidates(NODES, EDGES, judged={k12})}
@@ -123,3 +124,17 @@ def test_apply_and_export_end_to_end(tmp_path):
     assert len(llm) == 1 and llm[0]["type"] == "escalates"
     cands = json.loads((tmp_path / "site" / "candidates.json").read_text())["pairs"]
     assert pair_key(ids[0], ids[1]) not in {p["key"] for p in cands} and info["candidates"] == len(cands)
+
+
+def test_major_pairs_need_more_than_a_common_country():
+    day = "2026-12-01"
+    ns = [node(i, day, f"US story number {i} about something", 9 - i * 0.1, ("USA",)) for i in range(8)]
+    ns.append(node(20, day, "Estonia closes border with Russia", 8.5, ("RUS",)))
+    ns.append(node(21, day, "Russia warns Estonia over border closure", 8.4, ("RUS",)))
+    ns.append(node(22, day, "Same story twice", 8.3, ("GBR",)))
+    ns.append(node(23, day, "Same story twice!", 8.2, ("GBR",)))
+    pairs = build_candidates(ns, [])
+    keys = {p["key"] for p in pairs}
+    assert pair_key(ns[8]["id"], ns[9]["id"]) in keys                     # RUS is distinctive that day
+    assert not any(ns[0]["id"] in k and ns[1]["id"] in k for k in keys)  # sharing only the US is not enough
+    assert pair_key(ns[10]["id"], ns[11]["id"]) not in keys               # identical titles skipped
