@@ -1,0 +1,54 @@
+name: influence-smoke
+
+# Manual check that the local-model judging path works end to end with a real
+# Qwen 3.5 model in Ollama (on CPU, so slow: use a small --limit). Nothing is
+# committed; the judgements are uploaded as an artifact for review.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Ollama model tag"
+        default: "qwen3.5:9b"
+      limit:
+        description: "Pairs to judge"
+        default: "12"
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync --extra dev --extra nlp
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/infohub.duckdb
+          key: infohub-db-none
+          restore-keys: infohub-db-
+
+      - name: Build candidates from the latest graph
+        run: uv run infohub export --out site/data
+
+      - name: Install Ollama and pull the model
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (ollama serve > ollama.log 2>&1 &)
+          for i in $(seq 1 30); do curl -sf localhost:11434/api/tags >/dev/null && break; sleep 2; done
+          ollama pull "${{ inputs.model || 'qwen3.5:9b' }}"
+
+      - name: Judge pairs
+        run: |
+          uv run infohub -v influence --source site/data/candidates.json \
+            --model "${{ inputs.model || 'qwen3.5:9b' }}" --limit "${{ inputs.limit || '12' }}" --out smoke/judgements.jsonl
+          echo "----- judgements"; cat smoke/judgements.jsonl
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: influence-smoke-${{ github.run_id }}
+          path: |
+            smoke/judgements.jsonl
+            site/data/candidates.json
+            ollama.log

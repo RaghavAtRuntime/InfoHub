@@ -65,3 +65,25 @@ Cluster records into event nodes (sentence-transformers + HDBSCAN over headline/
 
 ## Data notes
 GDELT data is free and open; see https://www.gdeltproject.org/about.html#termsofuse. Only metadata and source URLs are stored, never article text.
+
+## Influence links (Phase 3): a local model on your own machine
+
+GitHub builds the graph and publishes `data/candidates.json`: pairs of events where one may have influenced the other. A local model judges those pairs on **your** computer, and the results are pushed to `influence/judgements.jsonl`. That push triggers a rebuild, and confident judgements (≥ 0.6) appear on the site as arrows with a reason.
+
+**Model:** `qwen3.5:9b` (~6.6 GB) through [Ollama](https://ollama.com). It fits a GTX 1070 (8 GB) or an M1 with 16 GB. `--model auto` (the default) picks `qwen3.5:4b` on 8 GB Macs or smaller GPUs.
+
+```bash
+# one-time setup
+ollama pull qwen3.5:9b          # or qwen3.5:4b on an 8 GB Mac
+uv sync
+
+# judge today's pairs and push (≈60 pairs/day; a few seconds each on an M1 or GTX 1070)
+scripts/run-influence.sh                 # = git pull + infohub influence --push
+uv run infohub influence --limit 5       # try a few without pushing
+```
+
+To run it daily on a Mac, see the comments in `scripts/com.infohub.influence.plist` (launchd, 08:30, catches up after sleep).
+
+- **Relations:** `influences`, `responds_to`, `escalates`, `deescalates` or `none`, each with a direction, a confidence and a one-sentence reason. The prompt and JSON schema are in `src/infohub/influence/judge.py`.
+- **Pairs offered:** related pairs from the cheap edge pass, cross-domain pairs (a market move or disaster vs. news about the same country, within 2 days) and pairs among each day's 12 biggest news events that share a country. The cap is 60 per day, and pairs already judged are never offered again.
+- **Smoke test:** the `influence-smoke` workflow (Actions tab → Run workflow) runs the same code with Ollama on GitHub's CPU, as a check.

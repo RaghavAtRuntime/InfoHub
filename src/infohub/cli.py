@@ -95,9 +95,24 @@ def _cmd_daily(args: argparse.Namespace) -> None:
                 [day]).fetchall()[0][0]
             if has_gdelt:          # don't create a feed-only day before the history starts
                 print(f"{day}: graph", build_day(con, day))
+        from infohub.influence.apply import apply_judgements
+        print("influence:", apply_judgements(con))
         print("export:", export_graph(con, Path(args.out)))
     finally:
         con.close()
+
+
+def _cmd_influence(args: argparse.Namespace) -> None:
+    """Runs on your own machine: judge candidate pairs with a local model via Ollama."""
+    from infohub.config import INFLUENCE_FILE, SITE_URL
+    from infohub.influence import judge
+
+    args.source = args.source or SITE_URL
+    args.out = args.out or str(INFLUENCE_FILE)
+    stats = judge.run(source=args.source, out=Path(args.out), model=args.model, host=args.host, limit=args.limit)
+    print(stats)
+    if args.push and stats["judged"]:
+        judge.git_push(Path(args.out), stats)
 
 
 def _cmd_ingest_feeds(args: argparse.Namespace) -> None:
@@ -180,6 +195,15 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--days", type=int, default=1)
     p.add_argument("--source", nargs="+", choices=["usgs", "gdacs", "fred", "cb", "hn"])
     p.set_defaults(func=_cmd_ingest_feeds)
+
+    p = sub.add_parser("influence", help="(local) judge candidate pairs with a local model via Ollama")
+    p.add_argument("--source", default=None, help="site URL or candidates.json path (default: the live site)")
+    p.add_argument("--model", default="auto", help="Ollama model, or 'auto' (qwen3.5:9b if it fits, else 4b)")
+    p.add_argument("--host", default="http://localhost:11434")
+    p.add_argument("--limit", type=int, help="judge at most this many pairs")
+    p.add_argument("--out", default=None, help="judgements file (default: influence/judgements.jsonl)")
+    p.add_argument("--push", action="store_true", help="commit and push the judgements when done")
+    p.set_defaults(func=_cmd_influence)
 
     p = sub.add_parser("daily", help="ingest + build graph + export, for one or more days")
     p.add_argument("--date", type=date.fromisoformat, help="last UTC day (default: yesterday)")

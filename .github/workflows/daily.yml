@@ -1,6 +1,9 @@
 name: daily
 
 on:
+  push:                    # new judgements from the local model -> rebuild and redeploy
+    branches: [main]
+    paths: ["influence/**"]
   schedule:
     - cron: "17 6 * * *"   # 06:17 UTC daily (~01:17 Toronto); yesterday's GDELT files are complete by then
   workflow_dispatch:

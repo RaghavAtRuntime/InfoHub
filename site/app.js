@@ -22,6 +22,14 @@ const SOURCES = { usgs: "USGS earthquake feed", gdacs: "GDACS disaster alert", f
                   cb: "Central bank press release", hn: "Hacker News" };
 const sourceOf = (n) => n.id.startsWith("fd-") ? n.id.split("-")[2] : "gdelt";
 const isFeed = (n) => n.id.startsWith("fd-");
+// Influence links judged by the local model (method "llm"), drawn as arrows.
+const LINK_STYLES = {
+  influences: { color: "#f6c177", out: "Influenced", in: "Influenced by" },
+  responds_to: { color: "#f6c177", out: "Prompted a response", in: "Responds to" },
+  escalates: { color: "#f7768e", out: "Escalated into", in: "Escalation of" },
+  deescalates: { color: "#9ece6a", out: "Eased into", in: "De-escalation of" },
+};
+const isInfluence = (e) => e.method === "llm";
 const typeOf = (n) => DOMAINS[n.domain] || TYPES.find((t) => t.codes.includes(n.code)) || OTHER;
 
 const $ = (id) => document.getElementById(id);
@@ -31,7 +39,7 @@ const fmtDay = (d) => new Date(d + "T00:00:00Z").toLocaleDateString(undefined, {
 const state = {
   view: "graph", end: 0, window: 2, playing: null,
   countries: new Set(), topics: new Set(), topN: 60, hideIsolated: false, query: "",
-  selected: null, hovered: null,
+  selected: null, hovered: null, ripple: null,
 };
 let data, renderer, graph, byId, eventMap, impRange = [0, 1];
 
@@ -174,6 +182,7 @@ function passesFilters(n) {
 
 function visibleNodes() {
   const days = activeDays();
+  if (state.ripple) return data.nodes.filter((n) => state.ripple.has(n.id));   // ripple view: just the chain
   return data.nodes.filter((n) => days.has(n.date) && passesFilters(n));
 }
 
@@ -181,7 +190,7 @@ function rebuild() {
   renderTimeline(data.nodes.filter(passesFilters));
   const nodes = visibleNodes();
   const ids = new Set(nodes.map((n) => n.id));
-  graph = new Graph({ type: "undirected" });
+  graph = new Graph({ type: "mixed" });
   for (const n of nodes) {
     graph.addNode(n.id, {
       label: n.title, search: n._search,
@@ -189,11 +198,17 @@ function rebuild() {
       size: 3 + 14 * scale(n), color: typeOf(n).color,
     });
   }
+  // influence arrows first; a plain 'related' line between the same pair is then redundant
   for (const e of data.edges) {
-    if (ids.has(e.source) && ids.has(e.target) && !graph.hasEdge(e.source, e.target)) {
-      const base = e.type === "continues" ? "#9d7cd8" : "#3a4452";
-      graph.addEdge(e.source, e.target, { size: 0.5 + 2.5 * e.confidence, color: base, confidence: e.confidence });
-    }
+    if (!isInfluence(e) || !ids.has(e.source) || !ids.has(e.target) || graph.hasEdge(e.source, e.target)) continue;
+    graph.addDirectedEdge(e.source, e.target, {
+      type: "arrow", size: 1.5 + 3 * e.confidence, color: LINK_STYLES[e.type]?.color || "#f6c177",
+      confidence: e.confidence, influence: true });
+  }
+  for (const e of data.edges) {
+    if (isInfluence(e) || !ids.has(e.source) || !ids.has(e.target) || graph.hasEdge(e.source, e.target)) continue;
+    const base = e.type === "continues" ? "#9d7cd8" : "#3a4452";
+    graph.addUndirectedEdge(e.source, e.target, { size: 0.5 + 2.5 * e.confidence, color: base, confidence: e.confidence });
   }
   if (state.hideIsolated) graph.forEachNode((id) => { if (graph.degree(id) === 0) graph.dropNode(id); });
   if (state.selected && !graph.hasNode(state.selected)) select(null);
@@ -233,6 +248,11 @@ function focusSet() {
 
 function nodeReducer(id, attrs) {
   const res = { ...attrs };
+  if (state.ripple) {
+    res.forceLabel = true;
+    if (id === state.selected) res.highlighted = true;
+    return res;
+  }
   const focus = focusSet();
   const q = state.query;
   if (q && !attrs.search.includes(q)) { res.color = "#2a3039"; res.label = ""; }
@@ -247,10 +267,14 @@ function nodeReducer(id, attrs) {
 
 function edgeReducer(id, attrs) {
   const res = { ...attrs };
+  if (state.ripple) {
+    if (!attrs.influence) res.hidden = true;     // only the cause-and-effect arrows
+    return res;
+  }
   const f = state.hovered || state.selected;
   if (f) {
     const [s, t] = graph.extremities(id);
-    if (s === f || t === f) { res.color = "#7aa2f7"; res.zIndex = 1; } else res.hidden = true;
+    if (s === f || t === f) { if (!attrs.influence) res.color = "#7aa2f7"; res.zIndex = 1; } else res.hidden = true;
   }
   return res;
 }
@@ -286,14 +310,32 @@ function setView(view) {
 function select(id) {
   state.selected = id;
   if (state.view === "graph") renderer?.refresh(); else refreshMap();
-  if (!id) { $("detail").hidden = true; return; }
+  if (!id) {
+    $("detail").hidden = true;
+    if (state.ripple) { state.ripple = null; rebuild(); }
+    return;
+  }
   const n = byId.get(id);
   const t = typeOf(n);
   const links = data.edges
     .filter((e) => e.source === id || e.target === id)
-    .map((e) => ({ other: byId.get(e.source === id ? e.target : e.source), e }))
+    .map((e) => ({ other: byId.get(e.source === id ? e.target : e.source), e, out: e.source === id }))
     .filter((x) => x.other)
     .sort((a, b) => b.e.confidence - a.e.confidence);
+  const ledTo = links.filter((x) => isInfluence(x.e) && x.out);
+  const causedBy = links.filter((x) => isInfluence(x.e) && !x.out);
+  const related = links.filter((x) => !isInfluence(x.e));
+  const item = ({ other, e, out }) => {
+    const style = LINK_STYLES[e.type];
+    const verb = isInfluence(e) ? `<b style="color:${style?.color || "#f6c177"}">${esc(out ? style?.out : style?.in)}</b> · ` : "";
+    return `
+      <li><button class="link" data-id="${esc(other.id)}">${esc(other.title)}</button>
+        <div class="why">${verb}${esc(other.date)} · ${e.type === "continues" ? "continues · " : ""}${Math.round(e.confidence * 100)}% · ${esc(e.reason || "")}
+        ${graph.hasNode(other.id) ? "" : " · <em>hidden by filters</em>"}</div></li>`;
+  };
+  const section = (title, list, empty) => list.length || empty
+    ? `<h4>${title} (${list.length})</h4><ol>${list.map(item).join("") || `<li class="muted small">${empty}</li>`}</ol>` : "";
+  const chain = ripple(id);
   const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
 
   $("detail-body").innerHTML = `
@@ -308,12 +350,11 @@ function select(id) {
       <dt>Coverage</dt><dd>${n.sources} distinct ${n.sources === 1 ? "story" : "stories"}</dd>`}
       <dt>Importance</dt><dd>${n.importance.toFixed(2)} (#${n.rank} ${isFeed(n) ? "feed event" : "news event"} that day)</dd>
     </dl>
-    <h4>Connected events (${links.length})</h4>
-    <ol>${links.map(({ other, e }) => `
-      <li><button class="link" data-id="${esc(other.id)}">${esc(other.title)}</button>
-        <div class="why">${esc(other.date)} · ${e.type === "continues" ? "continues · " : ""}${Math.round(e.confidence * 100)}% · ${esc(e.reason || "")}
-        ${graph.hasNode(other.id) ? "" : " · <em>hidden by filters</em>"}</div></li>`).join("") || '<li class="muted small">None yet</li>'}
-    </ol>
+    ${chain.size > 1 ? `<button id="ripple-btn" class="ripple-btn">${state.ripple ? "Clear ripple view" :
+      `Trace ripple effects (${chain.size - 1} linked events)`}</button>` : ""}
+    ${section("Led to", ledTo)}
+    ${section("Caused or prompted by", causedBy)}
+    ${section("Related", related, "None yet")}
     <h4>Sources</h4>
     <div class="sources">${n.urls.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(host(u))}</a>`).join("")}</div>`;
   $("detail-body").querySelectorAll("button[data-id]").forEach((b) => {
@@ -329,7 +370,38 @@ function select(id) {
       if (state.view === "map") eventMap.flyTo(target);
     };
   });
+  $("ripple-btn")?.addEventListener("click", () => {
+    if (state.ripple) { state.ripple = null; rebuild(); select(id); return; }
+    state.ripple = chain;
+    const dates = [...chain].map((x) => byId.get(x).date).sort();      // widen the timeline to cover the chain
+    state.end = data.days.indexOf(dates.at(-1));
+    state.window = Math.max(state.window, data.days.indexOf(dates.at(-1)) - data.days.indexOf(dates[0]) + 1);
+    $("tl-window").value = String([1, 2, 3, 7, 14].find((w) => w >= state.window) || 14);
+    state.window = +$("tl-window").value;
+    rebuild();
+    select(id);
+  });
   $("detail").hidden = false;
+}
+
+// Upstream causes and downstream consequences along influence links (up to 4 steps each way).
+function ripple(id, depth = 4) {
+  const out = new Map(), inn = new Map();
+  for (const e of data.edges) {
+    if (!isInfluence(e)) continue;
+    (out.get(e.source) || out.set(e.source, []).get(e.source)).push(e.target);
+    (inn.get(e.target) || inn.set(e.target, []).get(e.target)).push(e.source);
+  }
+  const seen = new Set([id]);
+  for (const adj of [out, inn]) {
+    let frontier = [id];
+    for (let d = 0; d < depth && frontier.length; d++) {
+      const next = [];
+      for (const x of frontier) for (const y of adj.get(x) || []) if (!seen.has(y)) { seen.add(y); next.push(y); }
+      frontier = next;
+    }
+  }
+  return seen;
 }
 
 main();

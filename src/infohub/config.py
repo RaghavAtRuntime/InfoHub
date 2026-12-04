@@ -65,3 +65,10 @@ QUAKE_MIN_MAG_GLOBAL = 7.0     # anywhere
 MARKET_MOVE_Z = 2.0            # daily move must be this many std devs from normal
 HN_MIN_POINTS = 300
 HN_MAX_PER_DAY = 8
+
+# ---- Influence layer (Phase 3): judged by a local model on the user's machine
+SITE_URL = os.environ.get("INFOHUB_SITE_URL", "https://raghavatruntime.github.io/InfoHub")
+INFLUENCE_FILE = Path(os.environ.get("INFOHUB_INFLUENCE_FILE", PROJECT_ROOT / "influence" / "judgements.jsonl"))
+CANDIDATES_PER_DAY = 60         # pairs offered to the model per day (by the later event's date)
+CANDIDATE_MAX_GAP_DAYS = 3      # A may precede B by at most this many days
+INFLUENCE_MIN_CONFIDENCE = 0.6  # judgements below this are kept on file but not drawn
