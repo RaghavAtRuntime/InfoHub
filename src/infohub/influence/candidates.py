@@ -19,6 +19,10 @@ from collections import Counter, defaultdict
 from datetime import date
 
 from infohub.config import CANDIDATE_MAX_GAP_DAYS, CANDIDATES_PER_DAY
+from infohub.text import words
+
+MAX_TITLE_OVERLAP = 0.6    # near-identical headlines; subtler duplicates are left to the model (same_story)
+MAX_PAIRS_PER_EVENT = 3    # so one big story can't use up the day's budget
 
 
 def pair_key(a_id: str, b_id: str) -> str:
@@ -32,6 +36,11 @@ def _d(s: str) -> date:
 
 def _norm_title(t: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", (t or "").lower()))
+
+
+def _overlap(t1: str, t2: str) -> float:
+    a, b = set(words(t1 or "")), set(words(t2 or ""))
+    return len(a & b) / max(len(a | b), 1)
 
 
 def _brief(n: dict) -> dict:
@@ -57,8 +66,8 @@ def build_candidates(nodes: list[dict], edges: list[dict], judged: set[str] | No
         a, b = (x, y) if (x["date"], x["id"]) <= (y["date"], y["id"]) else (y, x)
         if (_d(b["date"]) - _d(a["date"])).days > max_gap:
             return
-        if _norm_title(a["title"]) == _norm_title(b["title"]):
-            return          # the same story on two days is continuation, not influence
+        if _norm_title(a["title"]) == _norm_title(b["title"]) or _overlap(a["title"], b["title"]) >= MAX_TITLE_OVERLAP:
+            return          # two reports of the same story: continuation, not influence
         key = pair_key(a["id"], b["id"])
         if key in judged:
             return
@@ -122,8 +131,17 @@ def build_candidates(nodes: list[dict], edges: list[dict], judged: set[str] | No
     for key, (score, a, b, why) in scored.items():
         per_b_day[by_id[b]["date"]].append((score, key, a, b, why))
     out = []
+    uses: Counter[str] = Counter()
     for day in sorted(per_b_day, reverse=True):          # newest day first: judged first when --limit is used
-        for score, key, a, b, why in sorted(per_b_day[day], reverse=True)[:per_day]:
+        kept = 0
+        for score, key, a, b, why in sorted(per_b_day[day], reverse=True):
+            if kept >= per_day:
+                break
+            if uses[a] >= MAX_PAIRS_PER_EVENT or uses[b] >= MAX_PAIRS_PER_EVENT:
+                continue
+            uses[a] += 1
+            uses[b] += 1
+            kept += 1
             out.append({"key": key, "why": why, "prior": round(score, 3),
                         "a": _brief(by_id[a]), "b": _brief(by_id[b])})
     return out

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pandas as pd
 
 from infohub.config import INFLUENCE_FILE, INFLUENCE_MIN_CONFIDENCE
+from infohub.influence.judge import LINKS
 
 if TYPE_CHECKING:
     import duckdb
@@ -36,7 +37,7 @@ def influence_edges(judgements: list[dict], min_conf: float = INFLUENCE_MIN_CONF
         "source_event_id": j["source"], "target_event_id": j["target"], "edge_type": j["relation"],
         "method": "llm", "confidence": float(j["confidence"]),
         "reason": f"{j['reason']} ({j.get('model', 'local model')})",
-    } for j in judgements if j.get("relation") != "none" and float(j.get("confidence", 0)) >= min_conf]
+    } for j in judgements if j.get("relation") in LINKS and float(j.get("confidence", 0)) >= min_conf]
     return pd.DataFrame(rows, columns=["source_event_id", "target_event_id", "edge_type", "method",
                                        "confidence", "reason"])
 

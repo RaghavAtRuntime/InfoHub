@@ -27,7 +27,8 @@ from infohub.config import INFLUENCE_FILE, SITE_URL
 
 log = logging.getLogger(__name__)
 
-RELATIONS = ["influences", "responds_to", "escalates", "deescalates", "none"]
+RELATIONS = ["influences", "responds_to", "escalates", "deescalates", "same_story", "none"]
+LINKS = {"influences", "responds_to", "escalates", "deescalates"}     # the relations drawn on the graph
 
 SCHEMA = {
     "type": "object",
@@ -48,9 +49,10 @@ Relations (from the earlier/causing event to the later/affected one):
 - responds_to: the later event is a deliberate reaction by some actor to the earlier one (e.g. a strike -> a condemnation)
 - escalates: a reaction that raises tension or conflict (e.g. a missile test -> new troop deployments)
 - deescalates: a reaction that lowers tension (talks, a ceasefire, a concession, a rate cut to calm markets)
-- none: no direct link
+- same_story: both headlines report the same happening (different outlets, angles or updates)
+- none: different happenings with no direct link
 
-Be strict: most pairs are "none". Sharing a country, a topic or a person is NOT enough, and two events that
+Be strict: most pairs are "none" or "same_story". Sharing a country, a topic or a person is NOT enough, and two events that
 both react to some third event are "none". Use only the text given plus well-established background knowledge;
 never invent facts. Use direction "B->A" only if B clearly came first or caused A (same-day events).
 confidence: 0.9 = explicit, obvious link; 0.7 = likely; 0.5 = plausible but uncertain; 0.3 or less = doubtful.
@@ -207,8 +209,8 @@ def run(source: str = SITE_URL, out: Path = INFLUENCE_FILE, model: str = "auto",
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             f.flush()
             stats["judged"] += 1
-            stats["linked"] += rec["relation"] != "none"
-            mark = "·" if rec["relation"] == "none" else "→"
+            stats["linked"] += rec["relation"] in LINKS
+            mark = "→" if rec["relation"] in LINKS else "·"
             print(f"[{i}/{len(todo)}] {mark} {rec['relation']:<11} {rec['confidence']:.2f}  "
                   f"{pair['a']['title'][:45]}  ⇢  {pair['b']['title'][:45]}", flush=True)
     stats["seconds"] = round(time.time() - t0, 1)

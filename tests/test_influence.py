@@ -88,7 +88,8 @@ def test_run_is_resumable_and_writes_jsonl(tmp_path):
 def test_influence_edges_threshold():
     recs = [{"key": "a|b", "source": "a", "target": "b", "relation": "influences", "confidence": 0.55, "reason": "x"},
             {"key": "a|c", "source": "a", "target": "c", "relation": "escalates", "confidence": 0.8, "reason": "y"},
-            {"key": "b|c", "source": "b", "target": "c", "relation": "none", "confidence": 0.9, "reason": "z"}]
+            {"key": "b|c", "source": "b", "target": "c", "relation": "none", "confidence": 0.9, "reason": "z"},
+            {"key": "b|d", "source": "b", "target": "d", "relation": "same_story", "confidence": 0.9, "reason": "z"}]
     edges = influence_edges(recs)
     assert list(edges["edge_type"]) == ["escalates"]
 
@@ -138,3 +139,16 @@ def test_major_pairs_need_more_than_a_common_country():
     assert pair_key(ns[8]["id"], ns[9]["id"]) in keys                     # RUS is distinctive that day
     assert not any(ns[0]["id"] in k and ns[1]["id"] in k for k in keys)  # sharing only the US is not enough
     assert pair_key(ns[10]["id"], ns[11]["id"]) not in keys               # identical titles skipped
+
+
+def test_same_story_pairs_skipped_and_events_capped():
+    day = "2026-12-01"
+    hub = node(1, day, "Nvidia chief Jensen Huang testifies before Congress", 9.5, ("USA",))
+    dup = node(2, day, "Jensen Huang testifies before Congress on Nvidia chips", 9.0, ("USA",))
+    others = [node(10 + i, day, f"Distinct follow-up event {w}", 8.0, ("USA",))
+              for i, w in enumerate(["alpha", "bravo", "charlie", "delta", "echo"])]
+    edges = [{"source": hub["id"], "target": dup["id"], "type": "related", "confidence": 0.9}] + [
+        {"source": hub["id"], "target": o["id"], "type": "related", "confidence": 0.5} for o in others]
+    pairs = build_candidates([hub, dup, *others], edges)
+    assert pair_key(hub["id"], dup["id"]) not in {p["key"] for p in pairs}      # same story
+    assert sum(hub["id"] in p["key"] for p in pairs) == 3                        # per-event cap
