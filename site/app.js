@@ -182,7 +182,8 @@ function passesFilters(n) {
 
 function visibleNodes() {
   const days = activeDays();
-  return data.nodes.filter((n) => days.has(n.date) && (passesFilters(n) || state.ripple?.has(n.id)));
+  if (state.ripple) return data.nodes.filter((n) => state.ripple.has(n.id));   // ripple view: just the chain
+  return data.nodes.filter((n) => days.has(n.date) && passesFilters(n));
 }
 
 function rebuild() {
@@ -248,8 +249,8 @@ function focusSet() {
 function nodeReducer(id, attrs) {
   const res = { ...attrs };
   if (state.ripple) {
-    if (state.ripple.has(id)) { res.forceLabel = true; res.zIndex = 1; if (id === state.selected) res.highlighted = true; }
-    else { res.color = "#2a3039"; res.label = ""; }
+    res.forceLabel = true;
+    if (id === state.selected) res.highlighted = true;
     return res;
   }
   const focus = focusSet();
@@ -267,8 +268,7 @@ function nodeReducer(id, attrs) {
 function edgeReducer(id, attrs) {
   const res = { ...attrs };
   if (state.ripple) {
-    const [s, t] = graph.extremities(id);
-    if (!(attrs.influence && state.ripple.has(s) && state.ripple.has(t))) res.hidden = true;
+    if (!attrs.influence) res.hidden = true;     // only the cause-and-effect arrows
     return res;
   }
   const f = state.hovered || state.selected;
